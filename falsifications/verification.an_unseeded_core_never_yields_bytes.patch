@@ -5,7 +5,7 @@ write-1-to-clear and can survive from before the last reset, which is the case t
 parameter exists to rule out; trusting it brings back "serve the contents of a register file
 nobody seeded".
 
-Expected to fail: the harness's `assert_eq!(generation_outcome(status, interrupt_status, random_numbers), GenerationOutcome::Unseeded)`: an unseeded core with
+Expected to fail: the harness's `assert!(matches!(generation_outcome(..), GenerationOutcome::Unseeded))`: an unseeded core with
 `RAND_RDY` latched returns `Ready`.
 
 diff --git a/src/lib.rs b/src/lib.rs

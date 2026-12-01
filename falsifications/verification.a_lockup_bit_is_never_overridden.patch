@@ -4,15 +4,15 @@ The defect: `generation_outcome` lets `RAND_RDY` outrank `LFSR_LOCKUP`, by takin
 `RAND_RDY` is clear. The lockup latch is then ignored whenever a result is also standing, so bytes
 from a core that reported a single-event upset are served as clean.
 
-Expected to fail: the harness's `assert_eq!(generation_outcome(status, interrupt_status, random_numbers), GenerationOutcome::Lockup)`: with both bits set (and
+Expected to fail: the harness's `assert!(matches!(generation_outcome(..), GenerationOutcome::Lockup))`: with both bits set (and
 the core seeded) `generation_outcome` returns `Ready`.
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -447,5 +447,5 @@ pub fn generation_outcome(
-     random_numbers: [u32; 8],
- ) -> GenerationOutcome {
+@@ -615,5 +615,5 @@
+     let status = status.bits();
+     let interrupt_status = interrupt_status.bits();
 -    if interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0 {
 +    if interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0 && interrupt_status & INTERRUPT_STATUS_RANDOM_NUMBER_READY == 0 {
          GenerationOutcome::Lockup

@@ -16,7 +16,7 @@ decides what they mean. It is `no_std` and tested on the host. It has no depende
 ## EXAMPLES
 
 ```rust
-use jh7110_entropy::{GenerationOutcome, generation_outcome, is_status_okay, INTERRUPT_STATUS_RANDOM_NUMBER_READY, STATUS_256_BIT_OUTPUT, STATUS_SEEDED};
+use jh7110_entropy::{GenerationOutcome, InterruptStatus, Status, generation_outcome, is_status_okay, INTERRUPT_STATUS_RANDOM_NUMBER_READY, STATUS_256_BIT_OUTPUT, STATUS_SEEDED};
 
 // Firmware that says nothing about `status` means "okay".
 assert!(is_status_okay(None));
@@ -24,17 +24,19 @@ assert!(!is_status_okay(Some(b"disabled\0")));
 
 // A seeded core in 256-bit mode with RAND_RDY set: the eight words, little-endian, word 0 first.
 let random_numbers = [0x0403_0201, 0, 0, 0, 0, 0, 0, 0];
-let status = STATUS_SEEDED | STATUS_256_BIT_OUTPUT;
-match generation_outcome(status, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers) {
+let status = Status::from_bits(STATUS_SEEDED | STATUS_256_BIT_OUTPUT);
+let ready = InterruptStatus::from_bits(INTERRUPT_STATUS_RANDOM_NUMBER_READY);
+match generation_outcome(status, ready, random_numbers) {
     GenerationOutcome::Ready(bytes) => assert_eq!(&bytes[..4], &[1, 2, 3, 4]),
     other => panic!("expected Ready, got {other:?}"),
 }
 
 // The same snapshot from a core left in 128-bit mode is refused, not served.
-assert_eq!(
-    generation_outcome(STATUS_SEEDED, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers),
+let narrow = Status::from_bits(STATUS_SEEDED);
+assert!(matches!(
+    generation_outcome(narrow, ready, random_numbers),
     GenerationOutcome::WrongOutputWidth
-);
+));
 ```
 
 A driver writes `MODE_256_BIT_OUTPUT` during bring-up. Otherwise only four words carry the
@@ -120,8 +122,8 @@ Mainline Linux names the block `starfive,jh7110-trng`. The vendor U-Boot's contr
 VisionFive 2 boots with, names the same block `starfive,trng`, at the same window (`0x1600_C000`,
 `0x4000` bytes) and interrupt (30), and marks it `status = "disabled"` because U-Boot has no driver
 for it. `COMPATIBLES` lists both, mainline's first. Walk your tree for a node carrying one, read
-its `reg`, decode `interrupts` with `interrupt_line` and `status` with `is_status_okay`, and keep the
-result in a `Discovered`. A disabled node is the first suspect when the window reads all zeros. The crate has no helper that
+its `reg`, decode `interrupts` with `interrupt_line` and `status` with `is_status_okay`, and keep
+what your driver needs, with the two clocks and the reset the node also names. A disabled node is the first suspect when the window reads all zeros. The crate has no helper that
 walks a tree for you; it decodes the properties and you do the walking with your own parser.
 
 ## Hardware evidence

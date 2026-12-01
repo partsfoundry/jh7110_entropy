@@ -17,10 +17,14 @@ fn a_lockup_bit_is_never_overridden() {
     let interrupt_status: u32 = kani::any();
     kani::assume(interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0);
     let random_numbers: [u32; 8] = kani::any();
-    assert_eq!(
-        generation_outcome(status, interrupt_status, random_numbers),
+    assert!(matches!(
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers
+        ),
         GenerationOutcome::Lockup
-    );
+    ));
 }
 
 /// Falsification: replayable `falsifications/verification.ready_requires_rand_rdy_and_carries_the_words_untouched.patch`
@@ -39,13 +43,15 @@ fn ready_requires_rand_rdy_and_carries_the_words_untouched() {
     kani::assume(status & STATUS_SEEDED != 0 && status & STATUS_256_BIT_OUTPUT != 0);
     kani::assume(status & (STATUS_GENERATING | STATUS_RESEEDING) == 0);
     let random_numbers: [u32; 8] = kani::any();
-    let GenerationOutcome::Ready(bytes) =
-        generation_outcome(status, interrupt_status, random_numbers)
-    else {
+    let GenerationOutcome::Ready(bytes) = generation_outcome(
+        Status::from_bits(status),
+        InterruptStatus::from_bits(interrupt_status),
+        random_numbers,
+    ) else {
         panic!("RAND_RDY set and LFSR_LOCKUP clear did not read as Ready");
     };
     // **The layout written out, not `output_bytes` compared with itself.**
-    // `generation_outcome` calls `output_bytes`, so `assert_eq!(generation_outcome(..), Ready(output_bytes(random_numbers)))`
+    // `generation_outcome` calls `output_bytes`, so comparing the answer with `Ready(output_bytes(random_numbers))`
     // is satisfied by any consistently wrong `output_bytes`: a byte-swap, a word reversal or a
     // silent truncation would leave both sides equal and this harness green, while the doc
     // above claims the bytes are little-endian with nothing reordered. Indexing the words
@@ -76,10 +82,14 @@ fn neither_bit_set_is_always_not_ready() {
     );
     kani::assume(status & STATUS_SEEDED != 0 && status & STATUS_256_BIT_OUTPUT != 0);
     let random_numbers: [u32; 8] = kani::any();
-    assert_eq!(
-        generation_outcome(status, interrupt_status, random_numbers),
+    assert!(matches!(
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers
+        ),
         GenerationOutcome::NotReady
-    );
+    ));
 }
 
 /// Falsification: replayable `falsifications/verification.an_unseeded_core_never_yields_bytes.patch`
@@ -96,10 +106,14 @@ fn an_unseeded_core_never_yields_bytes() {
     kani::assume(status & STATUS_SEEDED == 0);
     kani::assume(status & (STATUS_GENERATING | STATUS_RESEEDING) == 0);
     let random_numbers: [u32; 8] = kani::any();
-    assert_eq!(
-        generation_outcome(status, interrupt_status, random_numbers),
+    assert!(matches!(
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers
+        ),
         GenerationOutcome::Unseeded
-    );
+    ));
 }
 
 /// Falsification: replayable `falsifications/verification.a_128_bit_answer_is_never_served.patch`
@@ -113,7 +127,11 @@ fn a_128_bit_answer_is_never_served() {
     let interrupt_status: u32 = kani::any();
     kani::assume(status & STATUS_256_BIT_OUTPUT == 0);
     let random_numbers: [u32; 8] = kani::any();
-    let outcome = generation_outcome(status, interrupt_status, random_numbers);
+    let outcome = generation_outcome(
+        Status::from_bits(status),
+        InterruptStatus::from_bits(interrupt_status),
+        random_numbers,
+    );
     assert!(
         !matches!(outcome, GenerationOutcome::Ready(_)),
         "a 128-bit answer was served as 32 bytes",
@@ -122,7 +140,7 @@ fn a_128_bit_answer_is_never_served() {
         && status & STATUS_SEEDED != 0
         && status & (STATUS_GENERATING | STATUS_RESEEDING) == 0
     {
-        assert_eq!(outcome, GenerationOutcome::WrongOutputWidth);
+        assert!(matches!(outcome, GenerationOutcome::WrongOutputWidth));
     }
 }
 
@@ -138,10 +156,14 @@ fn work_in_flight_is_always_not_ready() {
     kani::assume(status & (STATUS_GENERATING | STATUS_RESEEDING) != 0);
     kani::assume(interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP == 0);
     let random_numbers: [u32; 8] = kani::any();
-    assert_eq!(
-        generation_outcome(status, interrupt_status, random_numbers),
+    assert!(matches!(
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers
+        ),
         GenerationOutcome::NotReady
-    );
+    ));
 }
 
 /// A `Pool` in any state `new` and `refill` can leave it in: empty, or holding one block with a
@@ -176,13 +198,13 @@ fn take_serves_the_bytes_in_order_and_zeroes_them() {
         calls += 1;
         Ok::<_, ()>(block)
     };
-    let byte_count: u64 = kani::any();
+    let byte_count: usize = kani::any();
     let taken = pool
         .take(byte_count, &mut generate)
         .expect("a generator that answers was refused");
-    let wanted = byte_count.min(WORD_BYTES) as usize;
+    let wanted = byte_count.min(WORD_BYTES);
     assert_eq!(
-        taken.byte_count, wanted as u64,
+        taken.byte_count, wanted,
         "a count other than the one asked for, clamped"
     );
     assert!(

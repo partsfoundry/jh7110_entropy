@@ -16,8 +16,8 @@
 use jh7110_entropy::{
     CONTROL_COMMAND_GENERATE, CONTROL_COMMAND_RESEED, GenerationOutcome,
     INTERRUPT_STATUS_DOCUMENTED_BITS_MASK, INTERRUPT_STATUS_RANDOM_NUMBER_READY,
-    INTERRUPT_STATUS_SEED_DONE, MODE_256_BIT_OUTPUT, Pool, STATUS_256_BIT_OUTPUT,
-    STATUS_GENERATING, STATUS_RESEEDING, STATUS_SEEDED, generation_outcome, registers,
+    INTERRUPT_STATUS_SEED_DONE, InterruptStatus, MODE_256_BIT_OUTPUT, Pool, STATUS_256_BIT_OUTPUT,
+    STATUS_GENERATING, STATUS_RESEEDING, STATUS_SEEDED, Status, generation_outcome, registers,
 };
 
 /// How many polls a command gets before the driver gives up on it. A board's own measurement sets
@@ -146,10 +146,11 @@ fn generate(device: &mut SimulatedGenerator) -> Result<[u8; 32], &'static str> {
     for _ in 0..RETRY_BOUND {
         device.write(registers::CONTROL_REGISTER, CONTROL_COMMAND_GENERATE);
         for _ in 0..POLL_BOUND {
-            let status = device.read(registers::STATUS_REGISTER);
-            let interrupt_status = device.read(registers::INTERRUPT_STATUS_REGISTER);
+            let status = Status::from_bits(device.read(registers::STATUS_REGISTER));
+            let interrupt_status =
+                InterruptStatus::from_bits(device.read(registers::INTERRUPT_STATUS_REGISTER));
             let mut random_numbers = [0u32; 8];
-            if interrupt_status & INTERRUPT_STATUS_RANDOM_NUMBER_READY != 0 {
+            if interrupt_status.bits() & INTERRUPT_STATUS_RANDOM_NUMBER_READY != 0 {
                 for (word, offset) in random_numbers
                     .iter_mut()
                     .zip((registers::RANDOM_NUMBER_0_REGISTER..).step_by(4))
@@ -175,6 +176,8 @@ fn generate(device: &mut SimulatedGenerator) -> Result<[u8; 32], &'static str> {
                     device.write(registers::MODE_REGISTER, MODE_256_BIT_OUTPUT);
                     break;
                 }
+                // An answer a later version of the crate adds: not bytes, so ask again.
+                _ => break,
             }
         }
     }
