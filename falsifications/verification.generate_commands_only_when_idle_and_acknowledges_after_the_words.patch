@@ -1,0 +1,18 @@
+Falsifies `jh7110_entropy::verification::generate_commands_only_when_idle_and_acknowledges_after_the_words`.
+
+The defect: `sequence::generate` writes `CONTROL_COMMAND_GENERATE` without first waiting until
+`STAT` shows no command in flight, so a generation can be asked for while a reseed or another
+generation is still running.
+
+Expected to fail: the harness's `assert!(!device.command_while_busy, ..)`: the command is written
+before any read of `STAT`.
+
+diff --git a/src/sequence.rs b/src/sequence.rs
+--- a/src/sequence.rs
++++ b/src/sequence.rs
+@@ -186,5 +186,4 @@
+     poll_bound: u32,
+ ) -> Result<[u8; 32], SequenceError> {
+-    wait_until_idle(device, poll_bound)?;
+     device.write(
+         registers::INTERRUPT_STATUS_REGISTER,

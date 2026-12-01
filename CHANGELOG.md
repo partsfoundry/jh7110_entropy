@@ -5,6 +5,12 @@ sentence beside it.
 
 ## Unreleased
 
+- A `sequence` module runs the bring-up and generation sequences over a `RegisterAccess` trait
+  the caller implements with 32-bit reads and writes at `u32` offsets. `bring_up`, `reseed` and
+  `generate` each take the caller's poll bound and return a `SequenceError` that says why they
+  gave up. Each waits until no command is in flight before writing one, and `generate` reads the
+  eight `RAND` words before it acknowledges `RAND_RDY`. A new proof covers both rules, and the
+  example now calls these functions.
 - `#![forbid(unsafe_code)]`: the crate had no `unsafe`, and now the compiler holds it to that.
 - `#[must_use]` on `interrupt_line`, `is_status_okay` and `output_bytes`, and on the types
   `GenerationOutcome` and `TakenBytes`, so the compiler warns a caller that drops an answer. The

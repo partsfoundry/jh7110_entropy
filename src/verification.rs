@@ -293,3 +293,69 @@ fn a_refusing_generator_reports_the_count_and_never_pads() {
         i += 1;
     }
 }
+
+/// A register window whose every read answers any value, recording what the sequence did.
+struct AnyRegisters {
+    /// The last read of `STAT` showed no command in flight, and no command was written since.
+    idle_seen: bool,
+    /// A command was written without an idle `STAT` read before it.
+    command_while_busy: bool,
+    /// How many `RAND` words were read.
+    words_read: u32,
+    /// How many words had been read when `RAND_RDY` was last acknowledged.
+    words_read_at_acknowledgment: u32,
+}
+
+impl sequence::RegisterAccess for AnyRegisters {
+    fn read(&mut self, offset: u32) -> u32 {
+        let value: u32 = kani::any();
+        if offset == registers::STATUS_REGISTER {
+            self.idle_seen = value & (STATUS_GENERATING | STATUS_RESEEDING) == 0;
+        }
+        if (registers::RANDOM_NUMBER_0_REGISTER..=registers::RANDOM_NUMBER_7_REGISTER)
+            .contains(&offset)
+        {
+            self.words_read += 1;
+        }
+        value
+    }
+
+    fn write(&mut self, offset: u32, value: u32) {
+        if offset == registers::CONTROL_REGISTER {
+            self.command_while_busy |= !self.idle_seen;
+            self.idle_seen = false;
+        }
+        if offset == registers::INTERRUPT_STATUS_REGISTER
+            && value & INTERRUPT_STATUS_RANDOM_NUMBER_READY != 0
+        {
+            self.words_read_at_acknowledgment = self.words_read;
+        }
+    }
+}
+
+/// Falsification: replayable `falsifications/verification.generate_commands_only_when_idle_and_acknowledges_after_the_words.patch`
+/// **The two rules of the sequence hold whatever the registers answer.** Over every value every
+/// read of a two-poll `generate` can return, no command is written unless the read of `STAT`
+/// just before it showed none in flight, and a generation that returns bytes read all eight
+/// `RAND` words before its last acknowledgment of `RAND_RDY`.
+#[kani::proof]
+#[kani::unwind(10)]
+fn generate_commands_only_when_idle_and_acknowledges_after_the_words() {
+    let mut device = AnyRegisters {
+        idle_seen: false,
+        command_while_busy: false,
+        words_read: 0,
+        words_read_at_acknowledgment: 0,
+    };
+    let answer = sequence::generate(&mut device, 2);
+    assert!(
+        !device.command_while_busy,
+        "a command was written while one was in flight"
+    );
+    if answer.is_ok() {
+        assert_eq!(
+            device.words_read_at_acknowledgment, 8,
+            "RAND_RDY was acknowledged before the words were read"
+        );
+    }
+}
