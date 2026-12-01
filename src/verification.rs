@@ -1,8 +1,8 @@
 //! Machine-checked proofs, run with `cargo kani`.
 //! The unit tests sample `generation_outcome` at chosen bit patterns; `ISTAT` is a register a fault could
 //! set to anything, and `generation_outcome` is a few comparisons over two `u32`s, so these exhaust the
-//! whole input space instead. The `Pool` harnesses do the same for `take`, over every pool state,
-//! every request size and every block a generator can answer with.
+//! whole input space instead. The `Pool` harnesses do the same for `take` and `take_into`, over
+//! every pool state, every request size and every block a generator can answer with.
 
 use super::*;
 
@@ -174,14 +174,16 @@ fn take_serves_the_bytes_in_order_and_zeroes_them() {
     let mut calls = 0u32;
     let mut generate = || {
         calls += 1;
-        Some(block)
+        Ok::<_, ()>(block)
     };
     let byte_count: u64 = kani::any();
-    let taken = pool.take(byte_count, &mut generate);
+    let taken = pool
+        .take(byte_count, &mut generate)
+        .expect("a generator that answers was refused");
     let wanted = byte_count.min(WORD_BYTES) as usize;
     assert_eq!(
         taken.byte_count, wanted as u64,
-        "a short count from a generator that answers"
+        "a count other than the one asked for, clamped"
     );
     assert!(
         calls <= 1,
@@ -221,29 +223,51 @@ fn take_serves_the_bytes_in_order_and_zeroes_them() {
     }
 }
 
-/// Falsification: replayable `falsifications/verification.a_refusing_generator_shortens_the_count.patch`
-/// **A generator that refuses shortens the count rather than padding it.** For any pool state and
-/// any `byte_count`, with a generator that never answers, `take` serves `min(byte_count, 8,
-/// remaining)` bytes, says so, and leaves every byte of the word above that count zero: four
-/// bytes asked of a pool holding two come back as a count of two, never as four with two zeros.
+/// Falsification: replayable `falsifications/verification.a_refusing_generator_reports_the_count_and_never_pads.patch`
+/// **A generator that refuses gets its error back with the true count, and the slice is never
+/// padded.** For any pool state, any request of up to eight bytes and a slice holding any bytes
+/// before the call, with a generator that never answers: a request the pool covers succeeds, a
+/// larger one returns the generator's error with `bytes_served` equal to what the pool held, the
+/// served bytes are the pool's in order, and every byte of the slice past them keeps its old
+/// value. Four bytes asked of a pool holding two come back as an error saying two, never as four
+/// with two zeros.
 #[kani::proof]
 #[kani::unwind(10)]
-fn a_refusing_generator_shortens_the_count() {
+fn a_refusing_generator_reports_the_count_and_never_pads() {
     let mut pool = any_pool();
-    let remaining = pool.remaining_bytes() as u64;
-    let byte_count: u64 = kani::any();
-    let taken = pool.take(byte_count, &mut || None);
-    let expected = byte_count.min(WORD_BYTES).min(remaining);
-    assert_eq!(
-        taken.byte_count, expected,
-        "the count is not what the pool could serve"
-    );
-    assert_eq!(pool.remaining_bytes() as u64, remaining - expected);
-    if expected < WORD_BYTES {
+    let before = pool.buffer;
+    let cursor = pool.cursor;
+    let remaining = pool.remaining_bytes();
+    let wanted: usize = kani::any();
+    kani::assume(wanted <= 8);
+    let marker: [u8; 8] = kani::any();
+    let mut out = marker;
+    let answer = pool.take_into(&mut out[..wanted], &mut || Err(()));
+    let served = wanted.min(remaining);
+    if wanted <= remaining {
+        assert_eq!(answer, Ok(()), "a request the pool covers was refused");
+    } else {
         assert_eq!(
-            taken.word >> (8 * expected),
-            0,
-            "the word carries bytes above its count"
+            answer,
+            Err(Error {
+                bytes_served: remaining,
+                source: ()
+            }),
+            "the error does not carry what the pool could serve"
         );
+    }
+    assert_eq!(pool.remaining_bytes(), remaining - served);
+    let mut i = 0;
+    while i < 8 {
+        let expected = if i < served {
+            before[cursor + i]
+        } else {
+            marker[i]
+        };
+        assert_eq!(
+            out[i], expected,
+            "a byte past the count was written, or a served byte is wrong"
+        );
+        i += 1;
     }
 }

@@ -6,9 +6,9 @@ sentence beside it.
 ## Unreleased
 
 - `#![forbid(unsafe_code)]`: the crate had no `unsafe`, and now the compiler holds it to that.
-- `#[must_use]` on `interrupt_line`, `is_status_okay`, `output_bytes`, `Pool::refill` and
-  `Pool::take_into`, and on the types `GenerationOutcome` and `TakenBytes`, so the compiler warns a
-  caller that drops an answer.
+- `#[must_use]` on `interrupt_line`, `is_status_okay` and `output_bytes`, and on the types
+  `GenerationOutcome` and `TakenBytes`, so the compiler warns a caller that drops an answer. The
+  pool's methods return a `Result`, which carries the warning already.
 - `Pool::take_into` copies each run of bytes with `copy_from_slice` and zeroes the run with `fill`,
   in place of a loop over single bytes. It serves the same bytes and leaves the same zeros behind.
 - An example, `examples/polling_driver.rs`, runs the bring-up and generation sequence against a
@@ -16,6 +16,15 @@ sentence beside it.
   carry examples in their documentation.
 - The documentation of `WORD_BYTES`, `Pool::remaining_bytes` and `Pool::take` says what each
   answers, and no longer describes a caller.
+- Breaking: the generator handed to `Pool::refill`, `Pool::take_into` and `Pool::take` returns
+  `Result<[u8; 32], E>` in place of `Option<[u8; 32]>`, so a lockup, an unseeded core and a
+  timeout each keep their reason. The three return `Result<_, Error<E>>`: `refill` in place of a
+  `bool`, `take_into` in place of a count, and `take` in place of a `TakenBytes` with a short
+  count. `Error<E>` carries `bytes_served` and the generator's error as `source`, implements
+  `Display` and, when `E` does, `core::error::Error`, under the crates' error convention.
+- The proof `a_refusing_generator_shortens_the_count` is now
+  `a_refusing_generator_reports_the_count_and_never_pads`, over `take_into`, and checks that the
+  bytes past the count keep their old value.
 
 ## 0.3.0-pre.2
 
