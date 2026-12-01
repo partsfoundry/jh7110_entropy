@@ -61,8 +61,14 @@ gave up; the pool hands it back in an `Error` that also says how many bytes it s
 while one is in flight, and `RAND_RDY` acknowledged after the words. `generate` does not retry; it
 returns a `SequenceError` that says why, and you reseed and call it again, bounded.
 
+The register offsets live in the `registers` module; the command values and the `STAT` and `ISTAT`
+bits sit at the crate root.
+
 `examples/polling_driver.rs` runs that whole sequence against a register file held in memory and
-feeds the bytes to a `Pool`: `cargo run --example polling_driver`.
+feeds the bytes to a `Pool`: `cargo run --example polling_driver`. Its `SimulatedGenerator` is a
+minimal fake `RegisterAccess`: writing `MODE` sets or clears `STAT.R256`, `ISTAT` is
+write-1-to-clear, and a command holds `STAT` busy for two polls. A reseed then sets `STAT.SEEDED` and
+latches `SEED_DONE`; a generation fills the `RAND` words and latches `RAND_RDY`. The bytes it prints come from that fake, so they are not random.
 
 ## What is proven
 
@@ -103,9 +109,15 @@ Two more cover the pool, over every pool state and every request size of up to e
   that count keep whatever they held before the call, never padded with zeros.
 
 Each harness has a falsification record at
-`falsifications/<module.path>.<harness>.patch`; applying it with `git apply -p1` from the crate root
-makes that harness fail at its own assertion, which shows the proof checks something. The patches
-need a git checkout, and you revert each one with `git checkout -- src` before the next.
+`falsifications/<module.path>.<harness>.patch`, for example
+`falsifications/verification.a_lockup_bit_is_never_overridden.patch`. Applying it with
+`git apply -p1` from the crate root makes that harness fail at its own assertion, which shows the
+proof checks something. With that patch applied,
+`cargo kani --harness verification::a_lockup_bit_is_never_overridden` ends
+`VERIFICATION:- FAILED`, and the check marked `Status: FAILURE` is the harness's assertion.
+Kani also lists unsupported constructs and unreachable checks on every run; those are not the
+failure. The patches need a git checkout, and you revert each one with `git checkout -- src`
+before the next.
 
 Not proven: the quality of the randomness, which is a property of the silicon; that dropping a
 `Pool` zeroes its buffer, which safe code cannot observe; and the device-tree decoders, which have
@@ -126,8 +138,9 @@ usual way to get one) and a git checkout. From the crate root:
 - The proofs need Kani, which `rustup` does not install. Run `cargo install --locked
   kani-verifier --version 0.68.0`, then `cargo kani setup`. The setup step downloads a model
   checker, so it needs network access. CI uses version 0.68.0, and another version may verify
-  differently. After that, `cargo kani` runs all nine harnesses, which takes about a minute on a
-  desktop-class machine. To run one, add `--harness <name>`.
+  differently. After that, `cargo kani` runs all nine harnesses, which takes about two minutes on a
+  desktop-class machine; the two pool harnesses take most of it. To run one, add
+  `--harness <name>` with the full path, such as `verification::take_serves_the_bytes_in_order_and_zeroes_them`.
 
 ## The two device trees
 
