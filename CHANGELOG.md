@@ -25,6 +25,8 @@ sentence beside it.
 - The proof `a_refusing_generator_shortens_the_count` is now
   `a_refusing_generator_reports_the_count_and_never_pads`, over `take_into`, and checks that the
   bytes past the count keep their old value.
+- Breaking: the 26 register offsets in `registers` are `u32`, the width every register of the block
+  fits in.
 
 ## 0.3.0-pre.2
 

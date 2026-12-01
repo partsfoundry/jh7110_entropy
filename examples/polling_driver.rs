@@ -48,11 +48,11 @@ impl SimulatedGenerator {
         }
     }
 
-    fn index(offset: u64) -> usize {
+    fn index(offset: u32) -> usize {
         usize::try_from(offset / 4).expect("a register offset fits a usize")
     }
 
-    fn read(&mut self, offset: u64) -> u32 {
+    fn read(&mut self, offset: u32) -> u32 {
         if offset == registers::STATUS_REGISTER && self.busy_polls > 0 {
             self.busy_polls -= 1;
             if self.busy_polls == 0 {
@@ -62,7 +62,7 @@ impl SimulatedGenerator {
         self.words[Self::index(offset)]
     }
 
-    fn write(&mut self, offset: u64, value: u32) {
+    fn write(&mut self, offset: u32, value: u32) {
         match offset {
             registers::CONTROL_REGISTER => self.start(value),
             registers::MODE_REGISTER => {
