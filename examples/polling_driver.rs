@@ -140,8 +140,9 @@ fn reseed(device: &mut SimulatedGenerator) -> Result<(), &'static str> {
     Err("the reseed did not finish within the poll bound")
 }
 
-/// Step 2: one generation, retried after a lockup or an unseeded core, bounded.
-fn generate(device: &mut SimulatedGenerator) -> Option<[u8; 32]> {
+/// Step 2: one generation, retried after a lockup or an unseeded core, bounded. The error says
+/// why the generator gave up; the pool hands it back unchanged.
+fn generate(device: &mut SimulatedGenerator) -> Result<[u8; 32], &'static str> {
     for _ in 0..RETRY_BOUND {
         device.write(registers::CONTROL_REGISTER, CONTROL_COMMAND_GENERATE);
         for _ in 0..POLL_BOUND {
@@ -162,11 +163,11 @@ fn generate(device: &mut SimulatedGenerator) -> Option<[u8; 32]> {
                         registers::INTERRUPT_STATUS_REGISTER,
                         INTERRUPT_STATUS_RANDOM_NUMBER_READY,
                     );
-                    return Some(bytes);
+                    return Ok(bytes);
                 }
                 GenerationOutcome::NotReady => continue,
                 GenerationOutcome::Lockup | GenerationOutcome::Unseeded => {
-                    reseed(device).ok()?;
+                    reseed(device)?;
                     break;
                 }
                 // Polling again cannot change the width; the mode register needs writing.
@@ -177,7 +178,7 @@ fn generate(device: &mut SimulatedGenerator) -> Option<[u8; 32]> {
             }
         }
     }
-    None
+    Err("no generation completed within the retry bound")
 }
 
 fn main() {
@@ -187,8 +188,8 @@ fn main() {
     // Step 3: 48 bytes straddle two generations; the pool hides the seam.
     let mut pool = Pool::new();
     let mut out = [0u8; 48];
-    let served = pool.take_into(&mut out, &mut || generate(&mut device));
-    assert_eq!(served, out.len(), "the generator stopped answering");
-    println!("{served} bytes: {out:02x?}");
+    pool.take_into(&mut out, &mut || generate(&mut device))
+        .expect("the generator stopped answering");
+    println!("{} bytes: {out:02x?}", out.len());
     println!("{} bytes left in the pool", pool.remaining_bytes());
 }
