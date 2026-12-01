@@ -32,38 +32,47 @@
 //! with the same interrupt (30), and marks it `status = "disabled"` because U-Boot has no driver
 //! for it. [`COMPATIBLES`] lists both in the order to try them. A caller walks its own tree for a
 //! node carrying one of them, decodes `interrupts` with [`interrupt_line`] and `status` with
-//! [`is_status_okay`], and fills in a [`Discovered`].
+//! [`is_status_okay`], and keeps what it needs, with the clocks and reset the node also names.
 
 //! # Examples
 //!
 //! ```
-//! use jh7110_entropy::{GenerationOutcome, generation_outcome, INTERRUPT_STATUS_RANDOM_NUMBER_READY, INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP, STATUS_256_BIT_OUTPUT, STATUS_GENERATING, STATUS_SEEDED};
+//! use jh7110_entropy::{
+//!     GenerationOutcome, InterruptStatus, Status, generation_outcome,
+//!     INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP, INTERRUPT_STATUS_RANDOM_NUMBER_READY,
+//!     STATUS_256_BIT_OUTPUT, STATUS_GENERATING, STATUS_SEEDED,
+//! };
 //!
 //! // A seeded core in 256-bit mode, the state a bring-up leaves it in.
-//! let idle = STATUS_SEEDED | STATUS_256_BIT_OUTPUT;
+//! let idle = Status::from_bits(STATUS_SEEDED | STATUS_256_BIT_OUTPUT);
+//! let ready = InterruptStatus::from_bits(INTERRUPT_STATUS_RANDOM_NUMBER_READY);
 //!
 //! // Seeded, but the generation has not finished.
-//! assert_eq!(generation_outcome(idle, 0, [0; 8]), GenerationOutcome::NotReady);
+//! let nothing = InterruptStatus::from_bits(0);
+//! assert!(matches!(generation_outcome(idle, nothing, [0; 8]), GenerationOutcome::NotReady));
 //!
 //! // The eight output words assemble little-endian, word 0 first.
 //! let random_numbers = [0x0403_0201, 0x0807_0605, 0, 0, 0, 0, 0, 0];
-//! match generation_outcome(idle, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers) {
+//! match generation_outcome(idle, ready, random_numbers) {
 //!     GenerationOutcome::Ready(bytes) => assert_eq!(&bytes[..8], &[1, 2, 3, 4, 5, 6, 7, 8]),
 //!     other => panic!("expected Ready, got {other:?}"),
 //! }
 //!
 //! // A latched RAND_RDY on a core never seeded is not an answer, and a fault beats a stale one.
-//! assert_eq!(generation_outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers), GenerationOutcome::Unseeded);
-//! let both = INTERRUPT_STATUS_RANDOM_NUMBER_READY | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP;
-//! assert_eq!(generation_outcome(idle, both, [0; 8]), GenerationOutcome::Lockup);
+//! let unseeded = Status::from_bits(0);
+//! assert!(matches!(generation_outcome(unseeded, ready, random_numbers), GenerationOutcome::Unseeded));
+//! let both = InterruptStatus::from_bits(
+//!     INTERRUPT_STATUS_RANDOM_NUMBER_READY | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
+//! );
+//! assert!(matches!(generation_outcome(idle, both, [0; 8]), GenerationOutcome::Lockup));
 //!
 //! // A 128-bit answer fills only four words, so it is refused rather than padded to 32 bytes.
-//! let narrow = STATUS_SEEDED;
-//! assert_eq!(generation_outcome(narrow, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers), GenerationOutcome::WrongOutputWidth);
+//! let narrow = Status::from_bits(STATUS_SEEDED);
+//! assert!(matches!(generation_outcome(narrow, ready, random_numbers), GenerationOutcome::WrongOutputWidth));
 //!
 //! // While a generation is still in flight the words may be mid-rewrite, whatever ISTAT says.
-//! let busy = idle | STATUS_GENERATING;
-//! assert_eq!(generation_outcome(busy, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers), GenerationOutcome::NotReady);
+//! let busy = Status::from_bits(STATUS_SEEDED | STATUS_256_BIT_OUTPUT | STATUS_GENERATING);
+//! assert!(matches!(generation_outcome(busy, ready, random_numbers), GenerationOutcome::NotReady));
 //! ```
 
 /// Register byte offsets from the device's base, transcribed from `jh7110-trng.c`'s `#define`s
@@ -73,11 +82,11 @@ pub mod registers {
     /// Command register: write [`super::CONTROL_COMMAND_GENERATE`] or [`super::CONTROL_COMMAND_RESEED`].
     #[doc(alias = "JH7110_TRNG_CTRL")]
     #[doc(alias = "CTRL")]
-    pub const CONTROL_REGISTER: u64 = 0x00;
+    pub const CONTROL_REGISTER: u32 = 0x00;
     /// Status register: read-only, [`super::STATUS_SEEDED`] / `RAND_GENERATING` /
     /// [`super::STATUS_RESEEDING`].
     #[doc(alias = "STAT")]
-    pub const STATUS_REGISTER: u64 = 0x04;
+    pub const STATUS_REGISTER: u32 = 0x04;
     /// Output width mode: [`super::MODE_256_BIT_OUTPUT`] selects a 256-bit rather than a 128-bit `RAND`
     /// answer.
     ///
@@ -88,100 +97,100 @@ pub mod registers {
     /// `STAT.R256` ([`super::STATUS_256_BIT_OUTPUT`]) reports the current width, and all three cited drivers
     /// write `MODE` during bring-up.
     #[doc(alias = "MODE")]
-    pub const MODE_REGISTER: u64 = 0x08;
+    pub const MODE_REGISTER: u32 = 0x08;
     /// Status-mode register: `MISSION_MODE`, `NONCE_MODE` and `MAX_REJECTS` per \[trm\]. None of
     /// the three drivers cited here writes a value of its own into it (mainline leaves it alone
     /// entirely and the vendor driver writes back what it read), so this crate names the offset
     /// and [`super::STATUS_MODE_MISSION_MODE`] without proposing a write.
     #[doc(alias = "SMODE")]
-    pub const STATUS_MODE_REGISTER: u64 = 0x0C;
+    pub const STATUS_MODE_REGISTER: u32 = 0x0C;
     /// Interrupt enable: the four `super::INTERRUPT_ENABLE_*` contribution bits plus [`super::INTERRUPT_ENABLE_GLOBAL`].
     /// **Enabling a contribution here is about the interrupt request (IRQ) pin, not about whether [`INTERRUPT_STATUS_REGISTER`] latches**;
     /// see [`super::INTERRUPT_STATUS_DOCUMENTED_BITS_MASK`].
     #[doc(alias = "JH7110_TRNG_IENABLE")]
     #[doc(alias = "IE")]
-    pub const INTERRUPT_ENABLE_REGISTER: u64 = 0x10;
+    pub const INTERRUPT_ENABLE_REGISTER: u32 = 0x10;
     /// Interrupt status, and **\[trm\]'s register map marks it `R/W1C`**: a bit is acknowledged by
     /// writing a one to it, as \[driver\] and \[netbsd\] both do. A driver that only ever reads
     /// this register sees `RAND_RDY` stay set forever after the first generation.
     #[doc(alias = "JH7110_TRNG_ISTATUS")]
     #[doc(alias = "ISTAT")]
-    pub const INTERRUPT_STATUS_REGISTER: u64 = 0x14;
+    pub const INTERRUPT_STATUS_REGISTER: u32 = 0x14;
     /// Read-only fields fixed when the block was built: `MISSION_MODE_RESET_STATE`,
     /// `RAND_SEED_AVAIL` and `MAX_RAND_LENGTH` \[trm\], decoded by the `super::FEATURES_*`
     /// constants. Named so a bench session can dump and decode it; nothing here reads it.
     #[doc(alias = "FEATURES")]
-    pub const FEATURES_REGISTER: u64 = 0x1C;
+    pub const FEATURES_REGISTER: u32 = 0x1C;
     /// The eight output words. Populated once `ISTAT.RAND_RDY` is set. See [`RANDOM_NUMBER_1_REGISTER`]..[`RANDOM_NUMBER_7_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA0")]
     #[doc(alias = "RAND0")]
-    pub const RANDOM_NUMBER_0_REGISTER: u64 = 0x20;
+    pub const RANDOM_NUMBER_0_REGISTER: u32 = 0x20;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA1")]
     #[doc(alias = "RAND1")]
-    pub const RANDOM_NUMBER_1_REGISTER: u64 = 0x24;
+    pub const RANDOM_NUMBER_1_REGISTER: u32 = 0x24;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA2")]
     #[doc(alias = "RAND2")]
-    pub const RANDOM_NUMBER_2_REGISTER: u64 = 0x28;
+    pub const RANDOM_NUMBER_2_REGISTER: u32 = 0x28;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA3")]
     #[doc(alias = "RAND3")]
-    pub const RANDOM_NUMBER_3_REGISTER: u64 = 0x2C;
+    pub const RANDOM_NUMBER_3_REGISTER: u32 = 0x2C;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA4")]
     #[doc(alias = "RAND4")]
-    pub const RANDOM_NUMBER_4_REGISTER: u64 = 0x30;
+    pub const RANDOM_NUMBER_4_REGISTER: u32 = 0x30;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA5")]
     #[doc(alias = "RAND5")]
-    pub const RANDOM_NUMBER_5_REGISTER: u64 = 0x34;
+    pub const RANDOM_NUMBER_5_REGISTER: u32 = 0x34;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA6")]
     #[doc(alias = "RAND6")]
-    pub const RANDOM_NUMBER_6_REGISTER: u64 = 0x38;
+    pub const RANDOM_NUMBER_6_REGISTER: u32 = 0x38;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA7")]
     #[doc(alias = "RAND7")]
-    pub const RANDOM_NUMBER_7_REGISTER: u64 = 0x3C;
+    pub const RANDOM_NUMBER_7_REGISTER: u32 = 0x3C;
     /// The eight seed words. The host writes a seed of its own choosing here for a nonce reseed,
     /// and \[trm\] says the test modes also read internal state through them. This crate never
     /// seeds by nonce (it asks the ring oscillator for a random reseed instead), so these are
     /// offsets only.
     #[doc(alias = "SEED0")]
-    pub const SEED_0_REGISTER: u64 = 0x40;
+    pub const SEED_0_REGISTER: u32 = 0x40;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED1")]
-    pub const SEED_1_REGISTER: u64 = 0x44;
+    pub const SEED_1_REGISTER: u32 = 0x44;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED2")]
-    pub const SEED_2_REGISTER: u64 = 0x48;
+    pub const SEED_2_REGISTER: u32 = 0x48;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED3")]
-    pub const SEED_3_REGISTER: u64 = 0x4C;
+    pub const SEED_3_REGISTER: u32 = 0x4C;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED4")]
-    pub const SEED_4_REGISTER: u64 = 0x50;
+    pub const SEED_4_REGISTER: u32 = 0x50;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED5")]
-    pub const SEED_5_REGISTER: u64 = 0x54;
+    pub const SEED_5_REGISTER: u32 = 0x54;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED6")]
-    pub const SEED_6_REGISTER: u64 = 0x58;
+    pub const SEED_6_REGISTER: u32 = 0x58;
     /// See [`SEED_0_REGISTER`]. The set runs `SEED0`..`SEED7` at `0x40`..`0x5C`.
     #[doc(alias = "SEED7")]
-    pub const SEED_7_REGISTER: u64 = 0x5C;
+    pub const SEED_7_REGISTER: u32 = 0x5C;
     /// Auto-reseed request-count threshold, and **zero is what disables it**: per \[trm\], a
     /// `RQSTS` field of 0 turns the `AUTO_RQSTS` alarm off, and any other value is what the
     /// block's internal countdown starts from. \[driver\] writes its `autoreq` module parameter
     /// here during init, which defaults to 0, so upstream's default bring-up disables the alarm
     /// rather than leaving whatever the reset value is in place.
     #[doc(alias = "AUTO_RQSTS")]
-    pub const AUTOMATIC_RESEED_REQUESTS_REGISTER: u64 = 0x60;
+    pub const AUTOMATIC_RESEED_REQUESTS_REGISTER: u32 = 0x60;
     /// Auto-reseed age (time) threshold. Same shape as [`AUTOMATIC_RESEED_REQUESTS_REGISTER`]: 0 disables the `AUTO_AGE`
     /// alarm, and \[driver\] writes 0 there at init via its `autoage` parameter.
     #[doc(alias = "AUTO_AGE")]
-    pub const AUTOMATIC_RESEED_AGE_REGISTER: u64 = 0x64;
+    pub const AUTOMATIC_RESEED_AGE_REGISTER: u32 = 0x64;
     /// Read-only fields describing how the block was configured when built \[trm\] (the register
     /// \[trm\] itself calls `BUILD_CONFIG`), decoded by the `super::BUILD_CONFIGURATION_*`
     /// constants. The highest offset the register map defines, which is
@@ -189,7 +198,7 @@ pub mod registers {
     #[doc(alias = "JH7110_TRNG_BCONF")]
     #[doc(alias = "BUILD_CONFIG")]
     #[doc(alias = "BUILD_CONFIGURATION")]
-    pub const BUILD_CONFIGURATION_REGISTER: u64 = 0x68;
+    pub const BUILD_CONFIGURATION_REGISTER: u32 = 0x68;
 }
 
 /// `CTRL`: execute a no-operation (NOP) command (`EXEC_NOP` in the vendor driver). \[trm\] lists it as one of the command
@@ -414,38 +423,6 @@ pub const COMPATIBLE_VENDOR: &[u8] = b"starfive,trng";
 /// believe.
 pub const COMPATIBLES: [&[u8]; 2] = [COMPATIBLE_MAINLINE, COMPATIBLE_VENDOR];
 
-/// Where a tree says the TRNG is: the register window's physical base and size (from `reg`), and
-/// the PLIC interrupt number if the tree gives one (`interrupts`, \[binding\]'s single cell).
-///
-/// A caller fills one in from its own device-tree walk, reading every property from the one node
-/// whose `compatible` matched, so an unrelated node under the other spelling never contributes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Discovered {
-    /// Physical base address of the register window (`reg`'s address cell).
-    #[doc(alias = "reg")]
-    pub registers_physical_address: u64,
-    /// Size of the register window in bytes (`reg`'s size cell). \[binding\]'s example claims
-    /// `0x4000`; this crate's [`registers`] only uses the low `0x68` of it.
-    #[doc(alias = "reg")]
-    pub registers_bytes: u64,
-    /// The PLIC interrupt line, if the tree names one. `None` is not an error: a tree with `reg`
-    /// but no `interrupts` still names a real device, one a poll-only driver could still use.
-    #[doc(alias = "interrupts")]
-    pub interrupt_line: Option<u32>,
-    /// Which `compatible` string matched: [`COMPATIBLE_MAINLINE`] or [`COMPATIBLE_VENDOR`]. Carried rather
-    /// than discarded because the two spellings say which firmware's tree is in hand: the vendor
-    /// U-Boot's control tree, or something fuller.
-    pub compatible: &'static [u8],
-    /// What the node's `status` property says, decoded by [`is_status_okay`] to the one question a
-    /// driver has: may this device be used?
-    ///
-    /// **A caller reports this and need not act on it.** The vendor control tree marks the TRNG
-    /// disabled because U-Boot has no driver for it, and the same tree misdescribes another core
-    /// in the other direction, so the caller decides. A node the firmware calls disabled is the
-    /// first suspect when the window reads all zeros.
-    pub status_okay: bool,
-}
-
 /// Decode a node's `interrupts` property to the PLIC line, \[binding\]'s single big-endian cell.
 /// `None` when the property is shorter than one cell.
 ///
@@ -482,14 +459,89 @@ pub fn is_status_okay(value: Option<&[u8]>) -> bool {
     value.is_none_or(|v| matches!(v, b"okay\0" | b"ok\0" | b"okay" | b"ok"))
 }
 
+/// One read of the status register, [`registers::STATUS_REGISTER`] (`STAT`).
+///
+/// Its own type, so a call to [`generation_outcome`] with the two status words swapped does not
+/// compile. The bits are the `STATUS_*` constants, such as [`STATUS_SEEDED`].
+///
+/// # Examples
+///
+/// ```
+/// use jh7110_entropy::{Status, STATUS_SEEDED};
+///
+/// let status = Status::from_bits(STATUS_SEEDED);
+/// assert_eq!(status.bits() & STATUS_SEEDED, STATUS_SEEDED);
+/// ```
+///
+/// The two words swapped do not compile:
+///
+/// ```compile_fail
+/// use jh7110_entropy::{InterruptStatus, Status, generation_outcome};
+///
+/// let _ = generation_outcome(InterruptStatus::from_bits(0), Status::from_bits(0), [0; 8]);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(alias = "STAT")]
+pub struct Status(u32);
+
+impl Status {
+    /// The status word as read from the register.
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    /// The word, every bit as read.
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+}
+
+/// One read of the interrupt status register, [`registers::INTERRUPT_STATUS_REGISTER`] (`ISTAT`).
+///
+/// Its own type for the reason [`Status`] is. The bits are the `INTERRUPT_STATUS_*` constants,
+/// such as [`INTERRUPT_STATUS_RANDOM_NUMBER_READY`].
+///
+/// # Examples
+///
+/// ```
+/// use jh7110_entropy::{InterruptStatus, INTERRUPT_STATUS_RANDOM_NUMBER_READY};
+///
+/// let interrupt_status = InterruptStatus::from_bits(INTERRUPT_STATUS_RANDOM_NUMBER_READY);
+/// assert_eq!(interrupt_status.bits(), INTERRUPT_STATUS_RANDOM_NUMBER_READY);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(alias = "ISTAT")]
+pub struct InterruptStatus(u32);
+
+impl InterruptStatus {
+    /// The interrupt status word as read from the register.
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    /// The word, every bit as read.
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+}
+
 /// The result of looking at one `ISTAT` snapshot (and the `RAND` words, if it looked ready).
 ///
 /// Deliberately not `Result`: no variant is this crate's idea of an error. `NotReady` is the
 /// expected answer on every poll but the last; `Lockup` is a real, documented hardware condition a
 /// caller is expected to handle (retry after reseed), not a bug; `Unseeded` and `WrongOutputWidth`
 /// each name the bring-up step a caller repeats before asking again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// **`Ready` carries the answer, so the enum is neither `Clone` nor `Copy`**, and its `Debug`
+/// prints `Ready(..)` without the bytes: a copy nothing zeroes, or a log line, is not where they
+/// go. Compare with `matches!`. The enum is `#[non_exhaustive]`; a wildcard arm is safe, because
+/// only `Ready` carries bytes.
 #[must_use]
+#[non_exhaustive]
 pub enum GenerationOutcome {
     /// A generation completed cleanly. The 32 bytes are `RAND0..RAND7`, little-endian, word 0
     /// first: see [`output_bytes`].
@@ -524,6 +576,19 @@ pub enum GenerationOutcome {
     WrongOutputWidth,
 }
 
+impl core::fmt::Debug for GenerationOutcome {
+    /// Prints the variant's name only; `Ready` prints as `Ready(..)`.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Ready(_) => "Ready(..)",
+            Self::Lockup => "Lockup",
+            Self::NotReady => "NotReady",
+            Self::Unseeded => "Unseeded",
+            Self::WrongOutputWidth => "WrongOutputWidth",
+        })
+    }
+}
+
 /// Decide what one `(STAT, ISTAT)` snapshot means, given the `RAND` words alongside it.
 ///
 /// A pure decode: the same `(status, interrupt_status, random_numbers)` always decides the same [`GenerationOutcome`]. The
@@ -541,10 +606,12 @@ pub enum GenerationOutcome {
 ///    eight words unwritten.
 /// 5. Only then does `RAND_RDY` decide between `Ready` and `NotReady`.
 pub fn generation_outcome(
-    status: u32,
-    interrupt_status: u32,
+    status: Status,
+    interrupt_status: InterruptStatus,
     random_numbers: [u32; 8],
 ) -> GenerationOutcome {
+    let status = status.bits();
+    let interrupt_status = interrupt_status.bits();
     if interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0 {
         GenerationOutcome::Lockup
     } else if status & STATUS_GENERATING != 0 || status & STATUS_RESEEDING != 0 {
@@ -585,7 +652,7 @@ pub fn output_bytes(random_numbers: [u32; 8]) -> [u8; 32] {
 }
 
 /// How many bytes fit in the one word [`Pool::take`] answers with: eight, the bytes of one `u64`.
-pub const WORD_BYTES: u64 = 8;
+pub const WORD_BYTES: usize = 8;
 
 /// What one [`Pool::take`] served: how many bytes, and the bytes themselves as one little-endian
 /// word, the first byte served in the low byte.
@@ -596,7 +663,7 @@ pub const WORD_BYTES: u64 = 8;
 #[must_use]
 pub struct TakenBytes {
     /// How many bytes were served: the count asked for, clamped to [`WORD_BYTES`].
-    pub byte_count: u64,
+    pub byte_count: usize,
     /// The bytes served, little-endian, the first one in the low byte.
     pub word: u64,
 }
@@ -682,7 +749,6 @@ impl<E: core::error::Error + 'static> core::error::Error for Error<E> {
 /// #     .recv_timeout(std::time::Duration::from_secs(5))
 /// #     .expect("the example panicked (see above), or take never returned");
 /// ```
-#[derive(PartialEq, Eq)]
 pub struct Pool {
     buffer: [u8; 32],
     cursor: usize,
@@ -832,14 +898,14 @@ impl Pool {
     /// pool are not returned: no caller gets a word with fewer bytes than it asked for.
     pub fn take<E>(
         &mut self,
-        byte_count: u64,
+        byte_count: usize,
         generate: &mut impl FnMut() -> Result<[u8; 32], E>,
     ) -> Result<TakenBytes, Error<E>> {
-        let mut bytes = [0u8; WORD_BYTES as usize];
-        let wanted = byte_count.min(WORD_BYTES) as usize;
+        let mut bytes = [0u8; WORD_BYTES];
+        let wanted = byte_count.min(WORD_BYTES);
         self.take_into(&mut bytes[..wanted], generate)?;
         Ok(TakenBytes {
-            byte_count: wanted as u64,
+            byte_count: wanted,
             word: u64::from_le_bytes(bytes),
         })
     }
@@ -859,16 +925,50 @@ mod tests {
     /// A seeded core in 256-bit mode with nothing in flight: the `STAT` a bring-up leaves.
     const IDLE: u32 = STATUS_SEEDED | STATUS_256_BIT_OUTPUT;
 
+    /// `generation_outcome` over two bare words, as the tests have always called it.
+    fn outcome(status: u32, interrupt_status: u32, random_numbers: [u32; 8]) -> GenerationOutcome {
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers,
+        )
+    }
+
+    #[test]
+    fn debug_names_the_outcome_and_never_prints_the_bytes() {
+        let ready = outcome(IDLE, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0x5a5a_5a5a; 8]);
+        assert_eq!(std::format!("{ready:?}"), "Ready(..)");
+        assert_eq!(std::format!("{:?}", GenerationOutcome::Lockup), "Lockup");
+        assert_eq!(
+            std::format!("{:?}", GenerationOutcome::NotReady),
+            "NotReady"
+        );
+        assert_eq!(
+            std::format!("{:?}", GenerationOutcome::Unseeded),
+            "Unseeded"
+        );
+        assert_eq!(
+            std::format!("{:?}", GenerationOutcome::WrongOutputWidth),
+            "WrongOutputWidth"
+        );
+    }
+
+    #[test]
+    fn the_status_words_carry_their_bits_unchanged() {
+        assert_eq!(Status::from_bits(0x8000_0201).bits(), 0x8000_0201);
+        assert_eq!(InterruptStatus::from_bits(0x1f).bits(), 0x1f);
+    }
+
     #[test]
     fn not_ready_when_neither_bit_is_set() {
-        assert_eq!(
-            generation_outcome(IDLE, 0, [0; 8]),
+        assert!(matches!(
+            outcome(IDLE, 0, [0; 8]),
             GenerationOutcome::NotReady
-        );
-        assert_eq!(
-            generation_outcome(IDLE, INTERRUPT_STATUS_SEED_DONE, [0xffff_ffff; 8]),
+        ));
+        assert!(matches!(
+            outcome(IDLE, INTERRUPT_STATUS_SEED_DONE, [0xffff_ffff; 8]),
             GenerationOutcome::NotReady
-        );
+        ));
     }
 
     #[test]
@@ -883,7 +983,7 @@ mod tests {
             0x1c1b_1a19,
             0x201f_1e1d,
         ];
-        match generation_outcome(IDLE, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers) {
+        match outcome(IDLE, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers) {
             GenerationOutcome::Ready(bytes) => {
                 let expected: [u8; 32] = core::array::from_fn(|i| (i + 1) as u8);
                 assert_eq!(bytes, expected);
@@ -897,21 +997,21 @@ mod tests {
         // The failure this prevents: `RAND_RDY` is latched and write-1-to-clear, so it can be
         // standing from before this driver ran. Believing it on a core whose `STAT` says it was
         // never seeded is how a driver serves a register file nobody put entropy into.
-        assert_eq!(
-            generation_outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0xffff_ffff; 8]),
+        assert!(matches!(
+            outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0xffff_ffff; 8]),
             GenerationOutcome::Unseeded
-        );
+        ));
         // ...and a fault still outranks it, because a reseeding register file is not a "just
         // reseed it" situation, it is one already in progress.
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 0,
                 INTERRUPT_STATUS_RANDOM_NUMBER_READY
                     | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0; 8]
             ),
             GenerationOutcome::Lockup
-        );
+        ));
     }
 
     #[test]
@@ -937,37 +1037,37 @@ mod tests {
 
     #[test]
     fn lockup_beats_ready_in_the_same_snapshot() {
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 IDLE,
                 INTERRUPT_STATUS_RANDOM_NUMBER_READY
                     | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0xffff_ffff; 8]
             ),
             GenerationOutcome::Lockup
-        );
+        ));
     }
 
     #[test]
     fn lockup_alone_is_reported_even_with_no_rand_rdy() {
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 IDLE,
                 INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0; 8]
             ),
             GenerationOutcome::Lockup
-        );
+        ));
     }
 
     #[test]
     fn seed_done_alone_is_not_confused_with_rand_rdy() {
         // SEED_DONE (bit 1) and RAND_RDY (bit 0) are adjacent; a shift-by-one bug here would pass
         // every other test in this file and fail silently on real hardware after a reseed.
-        assert_eq!(
-            generation_outcome(IDLE, INTERRUPT_STATUS_SEED_DONE, [0; 8]),
+        assert!(matches!(
+            outcome(IDLE, INTERRUPT_STATUS_SEED_DONE, [0; 8]),
             GenerationOutcome::NotReady
-        );
+        ));
     }
 
     /// **A 128-bit answer is refused.** With `STAT.R256` clear only four words carry the
@@ -976,24 +1076,24 @@ mod tests {
     #[test]
     fn a_128_bit_answer_is_refused() {
         for interrupt_status in [0, INTERRUPT_STATUS_RANDOM_NUMBER_READY] {
-            assert_eq!(
-                generation_outcome(STATUS_SEEDED, interrupt_status, [0xffff_ffff; 8]),
+            assert!(matches!(
+                outcome(STATUS_SEEDED, interrupt_status, [0xffff_ffff; 8]),
                 GenerationOutcome::WrongOutputWidth
-            );
+            ));
         }
         // A lockup still outranks it, and an unseeded core is still Unseeded first.
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 STATUS_SEEDED,
                 INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0; 8]
             ),
             GenerationOutcome::Lockup
-        );
-        assert_eq!(
-            generation_outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0; 8]),
+        ));
+        assert!(matches!(
+            outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0; 8]),
             GenerationOutcome::Unseeded
-        );
+        ));
     }
 
     /// **Work in flight is `NotReady`, whatever `ISTAT` says.** A `RAND_RDY` latched from the last
@@ -1007,26 +1107,28 @@ mod tests {
             STATUS_GENERATING | STATUS_RESEEDING,
         ] {
             for status in [IDLE | in_flight, in_flight, STATUS_SEEDED | in_flight] {
-                assert_eq!(
-                    generation_outcome(
-                        status,
-                        INTERRUPT_STATUS_RANDOM_NUMBER_READY,
-                        [0xffff_ffff; 8]
+                assert!(
+                    matches!(
+                        outcome(
+                            status,
+                            INTERRUPT_STATUS_RANDOM_NUMBER_READY,
+                            [0xffff_ffff; 8]
+                        ),
+                        GenerationOutcome::NotReady
                     ),
-                    GenerationOutcome::NotReady,
                     "STAT {status:#010x}"
                 );
             }
         }
         // A lockup is still reported while a reseed runs.
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 IDLE | STATUS_RESEEDING,
                 INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0; 8]
             ),
             GenerationOutcome::Lockup
-        );
+        ));
     }
 
     /// `status` decoding, at the four values a tree can carry, one it cannot, and the absent
@@ -1399,8 +1501,8 @@ mod tests {
             RANDOM_NUMBER_7_REGISTER,
         ];
         for (i, (&seed, &random_number)) in seeds.iter().zip(&random_numbers).enumerate() {
-            assert_eq!(seed, 0x40 + 4 * i as u64);
-            assert_eq!(random_number, 0x20 + 4 * i as u64);
+            assert_eq!(seed, 0x40 + 4 * i as u32);
+            assert_eq!(random_number, 0x20 + 4 * i as u32);
         }
     }
 
@@ -1588,7 +1690,7 @@ mod tests {
 
     /// A fresh [`Pool`] per call, because the point is the call and not the history.
     fn take_within_a_deadline(
-        byte_count: u64,
+        byte_count: usize,
         mut generate: impl FnMut() -> Result<[u8; 32], &'static str> + Send + 'static,
     ) -> Result<TakenBytes, Error<&'static str>> {
         within_a_deadline(move || Pool::new().take(byte_count, &mut generate))

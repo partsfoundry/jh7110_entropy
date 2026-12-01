@@ -25,6 +25,20 @@ sentence beside it.
 - The proof `a_refusing_generator_shortens_the_count` is now
   `a_refusing_generator_reports_the_count_and_never_pads`, over `take_into`, and checks that the
   bytes past the count keep their old value.
+- Breaking: the 26 register offsets in `registers` are `u32`, the width every register of the block
+  fits in.
+- Breaking: `generation_outcome` takes a `Status` and an `InterruptStatus`, one type per status
+  register, in place of two `u32` words, so a call with the two swapped no longer compiles. Each
+  wraps the word with `from_bits` and gives it back with `bits`.
+- Breaking: `GenerationOutcome` is no longer `Clone`, `Copy`, `PartialEq` or `Eq`, and its `Debug`
+  prints `Ready(..)` without the 32 bytes. Compare an outcome with `matches!`.
+- Breaking: `GenerationOutcome` is `#[non_exhaustive]`; a `match` on it needs a wildcard arm.
+- Breaking: `Discovered` is gone. No function took or returned it, and it had no place for the
+  clocks and reset the node names. `COMPATIBLES`, `interrupt_line` and `is_status_okay` stay.
+- Breaking: `Pool` is no longer `PartialEq` or `Eq`, which compared the bytes the pool still held.
+- Breaking: `Pool::take` takes its count as a `usize`, and `TakenBytes::byte_count` and
+  `WORD_BYTES` are `usize`, as `take_into` and `remaining_bytes` already were. `TakenBytes::word`
+  stays a `u64`.
 
 ## 0.3.0-pre.2
 

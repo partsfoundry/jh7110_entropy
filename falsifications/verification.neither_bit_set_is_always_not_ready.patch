@@ -4,7 +4,7 @@ The defect: `generation_outcome` treats `SEED_DONE` as a second reason to read t
 that has finished seeding but has produced nothing yet is read as `Ready` and yields whatever the
 `RAND` registers last held.
 
-Expected to fail: the harness's `assert_eq!(generation_outcome(status, interrupt_status, random_numbers), GenerationOutcome::NotReady)`: `SEED_DONE` alone now
+Expected to fail: the harness's `assert!(matches!(generation_outcome(..), GenerationOutcome::NotReady))`: `SEED_DONE` alone now
 produces `Ready`.
 
 diff --git a/src/lib.rs b/src/lib.rs

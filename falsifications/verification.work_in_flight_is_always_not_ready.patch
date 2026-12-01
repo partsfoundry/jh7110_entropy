@@ -4,7 +4,7 @@ The defect: `generation_outcome` holds off only while a generation is in flight 
 reseed, so a `RAND_RDY` latched from the last generation is served while `STAT.RAND_RESEEDING`
 says the core is being reseeded underneath it.
 
-Expected to fail: the harness's `assert_eq!(generation_outcome(status, interrupt_status, random_numbers), GenerationOutcome::NotReady)`:
+Expected to fail: the harness's `assert!(matches!(generation_outcome(..), GenerationOutcome::NotReady))`:
 a seeded core in 256-bit mode with `RAND_RESEEDING` set and `RAND_RDY` latched returns `Ready`.
 
 diff --git a/src/lib.rs b/src/lib.rs
