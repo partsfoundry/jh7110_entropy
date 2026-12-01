@@ -11,9 +11,11 @@ for any request of at least one byte whose served bytes were not already zero.
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -721,5 +721,4 @@ impl Pool {
-                 let at = self.cursor + i;
-                 out[served + i] = self.buffer[at];
--                self.buffer[at] = 0;
-             }
+@@ -760,7 +760,6 @@ impl Pool {
+             let run = (out.len() - served).min(self.filled - self.cursor);
+             let from = &mut self.buffer[self.cursor..self.cursor + run];
+             out[served..served + run].copy_from_slice(from);
+-            from.fill(0);
              self.cursor += run;
+             served += run;
+         }

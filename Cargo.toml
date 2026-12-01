@@ -16,6 +16,7 @@ categories = ["no-std", "no-std::no-alloc", "embedded", "hardware-support"]
 # documents the README links; the repository's own CI and plumbing stay out of the package.
 include = [
     "/src/",
+    "/examples/",
     "/falsifications/",
     "/README.md",
     "/CHANGELOG.md",
