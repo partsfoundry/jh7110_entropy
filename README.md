@@ -9,14 +9,15 @@ The logic of a driver for the true random number generator (TRNG) in the StarFiv
 RISC-V system-on-chip of the VisionFive 2. It holds the register layout and the decision of whether a
 generation succeeded, failed or is still running. It also holds a small pool that serves the 32
 bytes of one generation without serving any byte twice, and what each of the chip's two device
-trees calls the block. It never touches a register: you map the window and do the volatile reads, and this crate
-decides what they mean. It is `no_std` and tested on the host. It has no dependencies and holds no
+trees calls the block. It never maps a register: you map the window and implement
+`sequence::RegisterAccess` with volatile reads and writes, and this crate runs the bring-up and
+generation sequences over it and decides what the registers mean. It is `no_std` and tested on the host. It has no dependencies and holds no
 `unsafe` code.
 
 ## EXAMPLES
 
 ```rust
-use jh7110_entropy::{GenerationOutcome, generation_outcome, is_status_okay, INTERRUPT_STATUS_RANDOM_NUMBER_READY, STATUS_256_BIT_OUTPUT, STATUS_SEEDED};
+use jh7110_entropy::{GenerationOutcome, InterruptStatus, Status, generation_outcome, is_status_okay, INTERRUPT_STATUS_RANDOM_NUMBER_READY, STATUS_256_BIT_OUTPUT, STATUS_SEEDED};
 
 // Firmware that says nothing about `status` means "okay".
 assert!(is_status_okay(None));
@@ -24,17 +25,19 @@ assert!(!is_status_okay(Some(b"disabled\0")));
 
 // A seeded core in 256-bit mode with RAND_RDY set: the eight words, little-endian, word 0 first.
 let random_numbers = [0x0403_0201, 0, 0, 0, 0, 0, 0, 0];
-let status = STATUS_SEEDED | STATUS_256_BIT_OUTPUT;
-match generation_outcome(status, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers) {
+let status = Status::from_bits(STATUS_SEEDED | STATUS_256_BIT_OUTPUT);
+let ready = InterruptStatus::from_bits(INTERRUPT_STATUS_RANDOM_NUMBER_READY);
+match generation_outcome(status, ready, random_numbers) {
     GenerationOutcome::Ready(bytes) => assert_eq!(&bytes[..4], &[1, 2, 3, 4]),
     other => panic!("expected Ready, got {other:?}"),
 }
 
 // The same snapshot from a core left in 128-bit mode is refused, not served.
-assert_eq!(
-    generation_outcome(STATUS_SEEDED, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers),
+let narrow = Status::from_bits(STATUS_SEEDED);
+assert!(matches!(
+    generation_outcome(narrow, ready, random_numbers),
     GenerationOutcome::WrongOutputWidth
-);
+));
 ```
 
 A driver writes `MODE_256_BIT_OUTPUT` during bring-up. Otherwise only four words carry the
@@ -49,7 +52,14 @@ reseed still in flight, it polls again rather than issuing a command. The crate 
 timeout: you pick them, ideally from a measurement on your board. On the one board measured under
 [Hardware evidence](#hardware-evidence), a generation took at most 6.25 microseconds and a reseed
 at most 50.75 microseconds, so a bound well above those leaves margin; one board is not a
-datasheet figure. Wrap `Pool` and the register access in one lock; `Pool` does no locking of its own.
+datasheet figure. Wrap `Pool` and the register access in one lock; `Pool` does no locking of its own. The
+generator you hand the pool returns `Result<[u8; 32], E>` with your own `E`, which says why it
+gave up; the pool hands it back in an `Error` that also says how many bytes it served first.
+
+`sequence::bring_up`, `sequence::reseed` and `sequence::generate` run those steps over your
+`RegisterAccess`, each polling at most the bound you pass, and keep two rules as code: no command
+while one is in flight, and `RAND_RDY` acknowledged after the words. `generate` does not retry; it
+returns a `SequenceError` that says why, and you reseed and call it again, bounded.
 
 `examples/polling_driver.rs` runs that whole sequence against a register file held in memory and
 feeds the bytes to a `Pool`: `cargo run --example polling_driver`.
@@ -75,14 +85,22 @@ register (`STAT`) and the interrupt status register (`ISTAT`), plus the eight ra
 - `verification::work_in_flight_is_always_not_ready`: with a generation or a reseed in flight, the
   answer is `NotReady` unless `LFSR_LOCKUP` is set.
 
-Two more cover `Pool::take`, over every pool state and every request size, and through it
-`Pool::take_into`, which `take` calls with an eight-byte slice:
+One covers the generation sequence, over every value every register read can return:
+
+- `verification::generate_commands_only_when_idle_and_acknowledges_after_the_words`: with a poll
+  bound of two, `sequence::generate` writes a command only after a read of `STAT` that showed none
+  in flight, and when it returns bytes it read all eight `RAND` words before acknowledging
+  `RAND_RDY`.
+
+Two more cover the pool, over every pool state and every request size of up to eight bytes:
 
 - `verification::take_serves_the_bytes_in_order_and_zeroes_them`: with a generator that answers,
   `take` serves `min(byte_count, 8)` bytes, the pool's own first and the new block's after them, in
   order, and zeroes each byte it served.
-- `verification::a_refusing_generator_shortens_the_count`: with a generator that never answers,
-  the count is what the pool held, never padded with zeros.
+- `verification::a_refusing_generator_reports_the_count_and_never_pads`: with a generator that
+  never answers, `take_into` succeeds when the pool covers the request and otherwise returns the
+  generator's error with `bytes_served` equal to what the pool held. The bytes of the slice past
+  that count keep whatever they held before the call, never padded with zeros.
 
 Each harness has a falsification record at
 `falsifications/<module.path>.<harness>.patch`; applying it with `git apply -p1` from the crate root
@@ -108,7 +126,7 @@ usual way to get one) and a git checkout. From the crate root:
 - The proofs need Kani, which `rustup` does not install. Run `cargo install --locked
   kani-verifier --version 0.68.0`, then `cargo kani setup`. The setup step downloads a model
   checker, so it needs network access. CI uses version 0.68.0, and another version may verify
-  differently. After that, `cargo kani` runs all eight harnesses, which takes about a minute on a
+  differently. After that, `cargo kani` runs all nine harnesses, which takes about a minute on a
   desktop-class machine. To run one, add `--harness <name>`.
 
 ## The two device trees
@@ -117,8 +135,8 @@ Mainline Linux names the block `starfive,jh7110-trng`. The vendor U-Boot's contr
 VisionFive 2 boots with, names the same block `starfive,trng`, at the same window (`0x1600_C000`,
 `0x4000` bytes) and interrupt (30), and marks it `status = "disabled"` because U-Boot has no driver
 for it. `COMPATIBLES` lists both, mainline's first. Walk your tree for a node carrying one, read
-its `reg`, decode `interrupts` with `interrupt_line` and `status` with `is_status_okay`, and keep the
-result in a `Discovered`. A disabled node is the first suspect when the window reads all zeros. The crate has no helper that
+its `reg`, decode `interrupts` with `interrupt_line` and `status` with `is_status_okay`, and keep
+what your driver needs, with the two clocks and the reset the node also names. A disabled node is the first suspect when the window reads all zeros. The crate has no helper that
 walks a tree for you; it decodes the properties and you do the walking with your own parser.
 
 ## Hardware evidence

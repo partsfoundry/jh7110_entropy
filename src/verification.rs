@@ -1,8 +1,8 @@
 //! Machine-checked proofs, run with `cargo kani`.
 //! The unit tests sample `generation_outcome` at chosen bit patterns; `ISTAT` is a register a fault could
 //! set to anything, and `generation_outcome` is a few comparisons over two `u32`s, so these exhaust the
-//! whole input space instead. The `Pool` harnesses do the same for `take`, over every pool state,
-//! every request size and every block a generator can answer with.
+//! whole input space instead. The `Pool` harnesses do the same for `take` and `take_into`, over
+//! every pool state, every request size and every block a generator can answer with.
 
 use super::*;
 
@@ -17,10 +17,14 @@ fn a_lockup_bit_is_never_overridden() {
     let interrupt_status: u32 = kani::any();
     kani::assume(interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0);
     let random_numbers: [u32; 8] = kani::any();
-    assert_eq!(
-        generation_outcome(status, interrupt_status, random_numbers),
+    assert!(matches!(
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers
+        ),
         GenerationOutcome::Lockup
-    );
+    ));
 }
 
 /// Falsification: replayable `falsifications/verification.ready_requires_rand_rdy_and_carries_the_words_untouched.patch`
@@ -39,13 +43,15 @@ fn ready_requires_rand_rdy_and_carries_the_words_untouched() {
     kani::assume(status & STATUS_SEEDED != 0 && status & STATUS_256_BIT_OUTPUT != 0);
     kani::assume(status & (STATUS_GENERATING | STATUS_RESEEDING) == 0);
     let random_numbers: [u32; 8] = kani::any();
-    let GenerationOutcome::Ready(bytes) =
-        generation_outcome(status, interrupt_status, random_numbers)
-    else {
+    let GenerationOutcome::Ready(bytes) = generation_outcome(
+        Status::from_bits(status),
+        InterruptStatus::from_bits(interrupt_status),
+        random_numbers,
+    ) else {
         panic!("RAND_RDY set and LFSR_LOCKUP clear did not read as Ready");
     };
     // **The layout written out, not `output_bytes` compared with itself.**
-    // `generation_outcome` calls `output_bytes`, so `assert_eq!(generation_outcome(..), Ready(output_bytes(random_numbers)))`
+    // `generation_outcome` calls `output_bytes`, so comparing the answer with `Ready(output_bytes(random_numbers))`
     // is satisfied by any consistently wrong `output_bytes`: a byte-swap, a word reversal or a
     // silent truncation would leave both sides equal and this harness green, while the doc
     // above claims the bytes are little-endian with nothing reordered. Indexing the words
@@ -76,10 +82,14 @@ fn neither_bit_set_is_always_not_ready() {
     );
     kani::assume(status & STATUS_SEEDED != 0 && status & STATUS_256_BIT_OUTPUT != 0);
     let random_numbers: [u32; 8] = kani::any();
-    assert_eq!(
-        generation_outcome(status, interrupt_status, random_numbers),
+    assert!(matches!(
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers
+        ),
         GenerationOutcome::NotReady
-    );
+    ));
 }
 
 /// Falsification: replayable `falsifications/verification.an_unseeded_core_never_yields_bytes.patch`
@@ -96,10 +106,14 @@ fn an_unseeded_core_never_yields_bytes() {
     kani::assume(status & STATUS_SEEDED == 0);
     kani::assume(status & (STATUS_GENERATING | STATUS_RESEEDING) == 0);
     let random_numbers: [u32; 8] = kani::any();
-    assert_eq!(
-        generation_outcome(status, interrupt_status, random_numbers),
+    assert!(matches!(
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers
+        ),
         GenerationOutcome::Unseeded
-    );
+    ));
 }
 
 /// Falsification: replayable `falsifications/verification.a_128_bit_answer_is_never_served.patch`
@@ -113,7 +127,11 @@ fn a_128_bit_answer_is_never_served() {
     let interrupt_status: u32 = kani::any();
     kani::assume(status & STATUS_256_BIT_OUTPUT == 0);
     let random_numbers: [u32; 8] = kani::any();
-    let outcome = generation_outcome(status, interrupt_status, random_numbers);
+    let outcome = generation_outcome(
+        Status::from_bits(status),
+        InterruptStatus::from_bits(interrupt_status),
+        random_numbers,
+    );
     assert!(
         !matches!(outcome, GenerationOutcome::Ready(_)),
         "a 128-bit answer was served as 32 bytes",
@@ -122,7 +140,7 @@ fn a_128_bit_answer_is_never_served() {
         && status & STATUS_SEEDED != 0
         && status & (STATUS_GENERATING | STATUS_RESEEDING) == 0
     {
-        assert_eq!(outcome, GenerationOutcome::WrongOutputWidth);
+        assert!(matches!(outcome, GenerationOutcome::WrongOutputWidth));
     }
 }
 
@@ -138,10 +156,14 @@ fn work_in_flight_is_always_not_ready() {
     kani::assume(status & (STATUS_GENERATING | STATUS_RESEEDING) != 0);
     kani::assume(interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP == 0);
     let random_numbers: [u32; 8] = kani::any();
-    assert_eq!(
-        generation_outcome(status, interrupt_status, random_numbers),
+    assert!(matches!(
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers
+        ),
         GenerationOutcome::NotReady
-    );
+    ));
 }
 
 /// A `Pool` in any state `new` and `refill` can leave it in: empty, or holding one block with a
@@ -174,14 +196,16 @@ fn take_serves_the_bytes_in_order_and_zeroes_them() {
     let mut calls = 0u32;
     let mut generate = || {
         calls += 1;
-        Some(block)
+        Ok::<_, ()>(block)
     };
-    let byte_count: u64 = kani::any();
-    let taken = pool.take(byte_count, &mut generate);
-    let wanted = byte_count.min(WORD_BYTES) as usize;
+    let byte_count: usize = kani::any();
+    let taken = pool
+        .take(byte_count, &mut generate)
+        .expect("a generator that answers was refused");
+    let wanted = byte_count.min(WORD_BYTES);
     assert_eq!(
-        taken.byte_count, wanted as u64,
-        "a short count from a generator that answers"
+        taken.byte_count, wanted,
+        "a count other than the one asked for, clamped"
     );
     assert!(
         calls <= 1,
@@ -221,29 +245,117 @@ fn take_serves_the_bytes_in_order_and_zeroes_them() {
     }
 }
 
-/// Falsification: replayable `falsifications/verification.a_refusing_generator_shortens_the_count.patch`
-/// **A generator that refuses shortens the count rather than padding it.** For any pool state and
-/// any `byte_count`, with a generator that never answers, `take` serves `min(byte_count, 8,
-/// remaining)` bytes, says so, and leaves every byte of the word above that count zero: four
-/// bytes asked of a pool holding two come back as a count of two, never as four with two zeros.
+/// Falsification: replayable `falsifications/verification.a_refusing_generator_reports_the_count_and_never_pads.patch`
+/// **A generator that refuses gets its error back with the true count, and the slice is never
+/// padded.** For any pool state, any request of up to eight bytes and a slice holding any bytes
+/// before the call, with a generator that never answers: a request the pool covers succeeds, a
+/// larger one returns the generator's error with `bytes_served` equal to what the pool held, the
+/// served bytes are the pool's in order, and every byte of the slice past them keeps its old
+/// value. Four bytes asked of a pool holding two come back as an error saying two, never as four
+/// with two zeros.
 #[kani::proof]
 #[kani::unwind(10)]
-fn a_refusing_generator_shortens_the_count() {
+fn a_refusing_generator_reports_the_count_and_never_pads() {
     let mut pool = any_pool();
-    let remaining = pool.remaining_bytes() as u64;
-    let byte_count: u64 = kani::any();
-    let taken = pool.take(byte_count, &mut || None);
-    let expected = byte_count.min(WORD_BYTES).min(remaining);
-    assert_eq!(
-        taken.byte_count, expected,
-        "the count is not what the pool could serve"
-    );
-    assert_eq!(pool.remaining_bytes() as u64, remaining - expected);
-    if expected < WORD_BYTES {
+    let before = pool.buffer;
+    let cursor = pool.cursor;
+    let remaining = pool.remaining_bytes();
+    let wanted: usize = kani::any();
+    kani::assume(wanted <= 8);
+    let marker: [u8; 8] = kani::any();
+    let mut out = marker;
+    let answer = pool.take_into(&mut out[..wanted], &mut || Err(()));
+    let served = wanted.min(remaining);
+    if wanted <= remaining {
+        assert_eq!(answer, Ok(()), "a request the pool covers was refused");
+    } else {
         assert_eq!(
-            taken.word >> (8 * expected),
-            0,
-            "the word carries bytes above its count"
+            answer,
+            Err(Error {
+                bytes_served: remaining,
+                source: ()
+            }),
+            "the error does not carry what the pool could serve"
+        );
+    }
+    assert_eq!(pool.remaining_bytes(), remaining - served);
+    let mut i = 0;
+    while i < 8 {
+        let expected = if i < served {
+            before[cursor + i]
+        } else {
+            marker[i]
+        };
+        assert_eq!(
+            out[i], expected,
+            "a byte past the count was written, or a served byte is wrong"
+        );
+        i += 1;
+    }
+}
+
+/// A register window whose every read answers any value, recording what the sequence did.
+struct AnyRegisters {
+    /// The last read of `STAT` showed no command in flight, and no command was written since.
+    idle_seen: bool,
+    /// A command was written without an idle `STAT` read before it.
+    command_while_busy: bool,
+    /// How many `RAND` words were read.
+    words_read: u32,
+    /// How many words had been read when `RAND_RDY` was last acknowledged.
+    words_read_at_acknowledgment: u32,
+}
+
+impl sequence::RegisterAccess for AnyRegisters {
+    fn read(&mut self, offset: u32) -> u32 {
+        let value: u32 = kani::any();
+        if offset == registers::STATUS_REGISTER {
+            self.idle_seen = value & (STATUS_GENERATING | STATUS_RESEEDING) == 0;
+        }
+        if (registers::RANDOM_NUMBER_0_REGISTER..=registers::RANDOM_NUMBER_7_REGISTER)
+            .contains(&offset)
+        {
+            self.words_read += 1;
+        }
+        value
+    }
+
+    fn write(&mut self, offset: u32, value: u32) {
+        if offset == registers::CONTROL_REGISTER {
+            self.command_while_busy |= !self.idle_seen;
+            self.idle_seen = false;
+        }
+        if offset == registers::INTERRUPT_STATUS_REGISTER
+            && value & INTERRUPT_STATUS_RANDOM_NUMBER_READY != 0
+        {
+            self.words_read_at_acknowledgment = self.words_read;
+        }
+    }
+}
+
+/// Falsification: replayable `falsifications/verification.generate_commands_only_when_idle_and_acknowledges_after_the_words.patch`
+/// **The two rules of the sequence hold whatever the registers answer.** Over every value every
+/// read of a two-poll `generate` can return, no command is written unless the read of `STAT`
+/// just before it showed none in flight, and a generation that returns bytes read all eight
+/// `RAND` words before its last acknowledgment of `RAND_RDY`.
+#[kani::proof]
+#[kani::unwind(10)]
+fn generate_commands_only_when_idle_and_acknowledges_after_the_words() {
+    let mut device = AnyRegisters {
+        idle_seen: false,
+        command_while_busy: false,
+        words_read: 0,
+        words_read_at_acknowledgment: 0,
+    };
+    let answer = sequence::generate(&mut device, 2);
+    assert!(
+        !device.command_while_busy,
+        "a command was written while one was in flight"
+    );
+    if answer.is_ok() {
+        assert_eq!(
+            device.words_read_at_acknowledgment, 8,
+            "RAND_RDY was acknowledged before the words were read"
         );
     }
 }

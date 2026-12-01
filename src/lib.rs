@@ -5,7 +5,8 @@
 //! generation succeeded, failed or is running.
 //!
 //! It never dereferences a pointer, so it is host-testable and Kani-reachable; the caller maps the
-//! register window and does the volatile reads. `ISTAT.RAND_RDY` counts only when `STAT.SEEDED` is
+//! register window and does the volatile reads, through [`sequence::RegisterAccess`], over which
+//! [`sequence`] runs the bring-up and generation. `ISTAT.RAND_RDY` counts only when `STAT.SEEDED` is
 //! set (NetBSD's rule), and `ISTAT.LFSR_LOCKUP`, the one hardware fault signal, is
 //! [`GenerationOutcome::Lockup`]. The README's "Hardware evidence" section says which commit ran on a
 //! board and what it established; the quality of the randomness is unmeasured.
@@ -32,38 +33,47 @@
 //! with the same interrupt (30), and marks it `status = "disabled"` because U-Boot has no driver
 //! for it. [`COMPATIBLES`] lists both in the order to try them. A caller walks its own tree for a
 //! node carrying one of them, decodes `interrupts` with [`interrupt_line`] and `status` with
-//! [`is_status_okay`], and fills in a [`Discovered`].
+//! [`is_status_okay`], and keeps what it needs, with the clocks and reset the node also names.
 
 //! # Examples
 //!
 //! ```
-//! use jh7110_entropy::{GenerationOutcome, generation_outcome, INTERRUPT_STATUS_RANDOM_NUMBER_READY, INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP, STATUS_256_BIT_OUTPUT, STATUS_GENERATING, STATUS_SEEDED};
+//! use jh7110_entropy::{
+//!     GenerationOutcome, InterruptStatus, Status, generation_outcome,
+//!     INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP, INTERRUPT_STATUS_RANDOM_NUMBER_READY,
+//!     STATUS_256_BIT_OUTPUT, STATUS_GENERATING, STATUS_SEEDED,
+//! };
 //!
 //! // A seeded core in 256-bit mode, the state a bring-up leaves it in.
-//! let idle = STATUS_SEEDED | STATUS_256_BIT_OUTPUT;
+//! let idle = Status::from_bits(STATUS_SEEDED | STATUS_256_BIT_OUTPUT);
+//! let ready = InterruptStatus::from_bits(INTERRUPT_STATUS_RANDOM_NUMBER_READY);
 //!
 //! // Seeded, but the generation has not finished.
-//! assert_eq!(generation_outcome(idle, 0, [0; 8]), GenerationOutcome::NotReady);
+//! let nothing = InterruptStatus::from_bits(0);
+//! assert!(matches!(generation_outcome(idle, nothing, [0; 8]), GenerationOutcome::NotReady));
 //!
 //! // The eight output words assemble little-endian, word 0 first.
 //! let random_numbers = [0x0403_0201, 0x0807_0605, 0, 0, 0, 0, 0, 0];
-//! match generation_outcome(idle, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers) {
+//! match generation_outcome(idle, ready, random_numbers) {
 //!     GenerationOutcome::Ready(bytes) => assert_eq!(&bytes[..8], &[1, 2, 3, 4, 5, 6, 7, 8]),
 //!     other => panic!("expected Ready, got {other:?}"),
 //! }
 //!
 //! // A latched RAND_RDY on a core never seeded is not an answer, and a fault beats a stale one.
-//! assert_eq!(generation_outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers), GenerationOutcome::Unseeded);
-//! let both = INTERRUPT_STATUS_RANDOM_NUMBER_READY | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP;
-//! assert_eq!(generation_outcome(idle, both, [0; 8]), GenerationOutcome::Lockup);
+//! let unseeded = Status::from_bits(0);
+//! assert!(matches!(generation_outcome(unseeded, ready, random_numbers), GenerationOutcome::Unseeded));
+//! let both = InterruptStatus::from_bits(
+//!     INTERRUPT_STATUS_RANDOM_NUMBER_READY | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
+//! );
+//! assert!(matches!(generation_outcome(idle, both, [0; 8]), GenerationOutcome::Lockup));
 //!
 //! // A 128-bit answer fills only four words, so it is refused rather than padded to 32 bytes.
-//! let narrow = STATUS_SEEDED;
-//! assert_eq!(generation_outcome(narrow, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers), GenerationOutcome::WrongOutputWidth);
+//! let narrow = Status::from_bits(STATUS_SEEDED);
+//! assert!(matches!(generation_outcome(narrow, ready, random_numbers), GenerationOutcome::WrongOutputWidth));
 //!
 //! // While a generation is still in flight the words may be mid-rewrite, whatever ISTAT says.
-//! let busy = idle | STATUS_GENERATING;
-//! assert_eq!(generation_outcome(busy, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers), GenerationOutcome::NotReady);
+//! let busy = Status::from_bits(STATUS_SEEDED | STATUS_256_BIT_OUTPUT | STATUS_GENERATING);
+//! assert!(matches!(generation_outcome(busy, ready, random_numbers), GenerationOutcome::NotReady));
 //! ```
 
 /// Register byte offsets from the device's base, transcribed from `jh7110-trng.c`'s `#define`s
@@ -414,38 +424,6 @@ pub const COMPATIBLE_VENDOR: &[u8] = b"starfive,trng";
 /// believe.
 pub const COMPATIBLES: [&[u8]; 2] = [COMPATIBLE_MAINLINE, COMPATIBLE_VENDOR];
 
-/// Where a tree says the TRNG is: the register window's physical base and size (from `reg`), and
-/// the PLIC interrupt number if the tree gives one (`interrupts`, \[binding\]'s single cell).
-///
-/// A caller fills one in from its own device-tree walk, reading every property from the one node
-/// whose `compatible` matched, so an unrelated node under the other spelling never contributes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Discovered {
-    /// Physical base address of the register window (`reg`'s address cell).
-    #[doc(alias = "reg")]
-    pub registers_physical_address: u64,
-    /// Size of the register window in bytes (`reg`'s size cell). \[binding\]'s example claims
-    /// `0x4000`; this crate's [`registers`] only uses the low `0x68` of it.
-    #[doc(alias = "reg")]
-    pub registers_bytes: u64,
-    /// The PLIC interrupt line, if the tree names one. `None` is not an error: a tree with `reg`
-    /// but no `interrupts` still names a real device, one a poll-only driver could still use.
-    #[doc(alias = "interrupts")]
-    pub interrupt_line: Option<u32>,
-    /// Which `compatible` string matched: [`COMPATIBLE_MAINLINE`] or [`COMPATIBLE_VENDOR`]. Carried rather
-    /// than discarded because the two spellings say which firmware's tree is in hand: the vendor
-    /// U-Boot's control tree, or something fuller.
-    pub compatible: &'static [u8],
-    /// What the node's `status` property says, decoded by [`is_status_okay`] to the one question a
-    /// driver has: may this device be used?
-    ///
-    /// **A caller reports this and need not act on it.** The vendor control tree marks the TRNG
-    /// disabled because U-Boot has no driver for it, and the same tree misdescribes another core
-    /// in the other direction, so the caller decides. A node the firmware calls disabled is the
-    /// first suspect when the window reads all zeros.
-    pub status_okay: bool,
-}
-
 /// Decode a node's `interrupts` property to the PLIC line, \[binding\]'s single big-endian cell.
 /// `None` when the property is shorter than one cell.
 ///
@@ -482,14 +460,89 @@ pub fn is_status_okay(value: Option<&[u8]>) -> bool {
     value.is_none_or(|v| matches!(v, b"okay\0" | b"ok\0" | b"okay" | b"ok"))
 }
 
+/// One read of the status register, [`registers::STATUS_REGISTER`] (`STAT`).
+///
+/// Its own type, so a call to [`generation_outcome`] with the two status words swapped does not
+/// compile. The bits are the `STATUS_*` constants, such as [`STATUS_SEEDED`].
+///
+/// # Examples
+///
+/// ```
+/// use jh7110_entropy::{Status, STATUS_SEEDED};
+///
+/// let status = Status::from_bits(STATUS_SEEDED);
+/// assert_eq!(status.bits() & STATUS_SEEDED, STATUS_SEEDED);
+/// ```
+///
+/// The two words swapped do not compile:
+///
+/// ```compile_fail
+/// use jh7110_entropy::{InterruptStatus, Status, generation_outcome};
+///
+/// let _ = generation_outcome(InterruptStatus::from_bits(0), Status::from_bits(0), [0; 8]);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(alias = "STAT")]
+pub struct Status(u32);
+
+impl Status {
+    /// The status word as read from the register.
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    /// The word, every bit as read.
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+}
+
+/// One read of the interrupt status register, [`registers::INTERRUPT_STATUS_REGISTER`] (`ISTAT`).
+///
+/// Its own type for the reason [`Status`] is. The bits are the `INTERRUPT_STATUS_*` constants,
+/// such as [`INTERRUPT_STATUS_RANDOM_NUMBER_READY`].
+///
+/// # Examples
+///
+/// ```
+/// use jh7110_entropy::{InterruptStatus, INTERRUPT_STATUS_RANDOM_NUMBER_READY};
+///
+/// let interrupt_status = InterruptStatus::from_bits(INTERRUPT_STATUS_RANDOM_NUMBER_READY);
+/// assert_eq!(interrupt_status.bits(), INTERRUPT_STATUS_RANDOM_NUMBER_READY);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(alias = "ISTAT")]
+pub struct InterruptStatus(u32);
+
+impl InterruptStatus {
+    /// The interrupt status word as read from the register.
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    /// The word, every bit as read.
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+}
+
 /// The result of looking at one `ISTAT` snapshot (and the `RAND` words, if it looked ready).
 ///
 /// Deliberately not `Result`: no variant is this crate's idea of an error. `NotReady` is the
 /// expected answer on every poll but the last; `Lockup` is a real, documented hardware condition a
 /// caller is expected to handle (retry after reseed), not a bug; `Unseeded` and `WrongOutputWidth`
 /// each name the bring-up step a caller repeats before asking again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// **`Ready` carries the answer, so the enum is neither `Clone` nor `Copy`**, and its `Debug`
+/// prints `Ready(..)` without the bytes: a copy nothing zeroes, or a log line, is not where they
+/// go. Compare with `matches!`. The enum is `#[non_exhaustive]`; a wildcard arm is safe, because
+/// only `Ready` carries bytes.
 #[must_use]
+#[non_exhaustive]
 pub enum GenerationOutcome {
     /// A generation completed cleanly. The 32 bytes are `RAND0..RAND7`, little-endian, word 0
     /// first: see [`output_bytes`].
@@ -524,6 +577,19 @@ pub enum GenerationOutcome {
     WrongOutputWidth,
 }
 
+impl core::fmt::Debug for GenerationOutcome {
+    /// Prints the variant's name only; `Ready` prints as `Ready(..)`.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Ready(_) => "Ready(..)",
+            Self::Lockup => "Lockup",
+            Self::NotReady => "NotReady",
+            Self::Unseeded => "Unseeded",
+            Self::WrongOutputWidth => "WrongOutputWidth",
+        })
+    }
+}
+
 /// Decide what one `(STAT, ISTAT)` snapshot means, given the `RAND` words alongside it.
 ///
 /// A pure decode: the same `(status, interrupt_status, random_numbers)` always decides the same [`GenerationOutcome`]. The
@@ -541,10 +607,12 @@ pub enum GenerationOutcome {
 ///    eight words unwritten.
 /// 5. Only then does `RAND_RDY` decide between `Ready` and `NotReady`.
 pub fn generation_outcome(
-    status: u32,
-    interrupt_status: u32,
+    status: Status,
+    interrupt_status: InterruptStatus,
     random_numbers: [u32; 8],
 ) -> GenerationOutcome {
+    let status = status.bits();
+    let interrupt_status = interrupt_status.bits();
     if interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0 {
         GenerationOutcome::Lockup
     } else if status & STATUS_GENERATING != 0 || status & STATUS_RESEEDING != 0 {
@@ -585,21 +653,62 @@ pub fn output_bytes(random_numbers: [u32; 8]) -> [u8; 32] {
 }
 
 /// How many bytes fit in the one word [`Pool::take`] answers with: eight, the bytes of one `u64`.
-pub const WORD_BYTES: u64 = 8;
+pub const WORD_BYTES: usize = 8;
 
 /// What one [`Pool::take`] served: how many bytes, and the bytes themselves as one little-endian
 /// word, the first byte served in the low byte.
 ///
-/// The bytes of `word` above `byte_count` are zero, so a short count never reads as more bytes
-/// than it carries.
+/// The bytes of `word` above `byte_count` are zero, so a count below eight never reads as more
+/// bytes than it carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub struct TakenBytes {
-    /// How many bytes were served, at most [`WORD_BYTES`]. Fewer than asked for means the
-    /// generator stopped answering.
-    pub byte_count: u64,
+    /// How many bytes were served: the count asked for, clamped to [`WORD_BYTES`].
+    pub byte_count: usize,
     /// The bytes served, little-endian, the first one in the low byte.
     pub word: u64,
+}
+
+/// The generator stopped answering: what [`Pool::refill`], [`Pool::take_into`] and [`Pool::take`]
+/// return in place of the bytes asked for.
+///
+/// `source` is the generator's own error, which says why: a lockup it could not clear, an unseeded
+/// core, the caller's own timeout. `bytes_served` says how far the request got first. For
+/// `take_into` that many bytes at the front of the slice are random and the rest are as they were;
+/// for `refill` and `take` it is what was drained from the pool before the generator refused.
+///
+/// ```
+/// use jh7110_entropy::{Error, Pool};
+///
+/// let mut pool = Pool::new();
+/// let mut out = [0u8; 4];
+/// let error: Error<&str> = pool.take_into(&mut out, &mut || Err("the core locked up")).unwrap_err();
+/// assert_eq!(error.bytes_served, 0);
+/// assert_eq!(error.source, "the core locked up");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Error<E> {
+    /// How many bytes the request served before the generator refused.
+    pub bytes_served: usize,
+    /// The generator's error.
+    pub source: E,
+}
+
+impl<E> core::fmt::Display for Error<E> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            formatter,
+            "the generator refused after {} bytes were served",
+            self.bytes_served
+        )
+    }
+}
+
+impl<E: core::error::Error + 'static> core::error::Error for Error<E> {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        Some(&self.source)
+    }
 }
 
 /// **The 32 bytes in hand, and how many are still ours to give**, testable here without a
@@ -625,22 +734,22 @@ pub struct TakenBytes {
 /// use jh7110_entropy::{Pool, TakenBytes};
 ///
 /// // A device that answers with 32 bytes of 0xAB, forever.
-/// let mut generate = || Some([0xab; 32]);
+/// let mut generate = || Ok::<_, &str>([0xab; 32]);
 /// let mut pool = Pool::new();
-/// assert_eq!(pool.take(4, &mut generate), TakenBytes { byte_count: 4, word: 0xabab_abab });
+/// assert_eq!(pool.take(4, &mut generate), Ok(TakenBytes { byte_count: 4, word: 0xabab_abab }));
 /// assert_eq!(pool.remaining_bytes(), 28);
 ///
-/// // A device that never answers: the caller is told, rather than spun on.
-/// let mut dry = || None;
+/// // A device that never answers: the caller is told why, rather than spun on.
+/// let mut dry = || Err("no answer within the poll bound");
 /// let mut pool = Pool::new();
-/// assert_eq!(pool.take(4, &mut dry), TakenBytes { byte_count: 0, word: 0 });
+/// let error = pool.take(4, &mut dry).unwrap_err();
+/// assert_eq!((error.bytes_served, error.source), (0, "no answer within the poll bound"));
 /// # let _ = done.send(());
 /// # });
 /// # finished
 /// #     .recv_timeout(std::time::Duration::from_secs(5))
 /// #     .expect("the example panicked (see above), or take never returned");
 /// ```
-#[derive(PartialEq, Eq)]
 pub struct Pool {
     buffer: [u8; 32],
     cursor: usize,
@@ -689,43 +798,51 @@ impl Pool {
         self.filled - self.cursor
     }
 
-    /// Fill from `generate`, discarding whatever was left. `false` when the generator would not
-    /// answer, which the caller reports rather than retries forever; the pool is then unchanged.
+    /// Fill from `generate`, discarding whatever was left.
     ///
     /// The bytes discarded are zeroed before the new ones are written over them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`], with `bytes_served` 0, when the generator refuses; the pool is then unchanged.
+    /// The caller reports it rather than retries forever.
     ///
     /// ```
     /// use jh7110_entropy::Pool;
     ///
     /// let mut pool = Pool::new();
-    /// assert!(pool.refill(&mut || Some([0xab; 32])));
+    /// assert!(pool.refill(&mut || Ok::<_, &str>([0xab; 32])).is_ok());
     /// assert_eq!(pool.remaining_bytes(), 32);
     ///
-    /// // A generator that does not answer leaves the pool as it was.
-    /// assert!(!pool.refill(&mut || None));
+    /// // A generator that refuses leaves the pool as it was.
+    /// assert!(pool.refill(&mut || Err("unseeded")).is_err());
     /// assert_eq!(pool.remaining_bytes(), 32);
     /// ```
-    #[must_use]
-    pub fn refill(&mut self, generate: &mut impl FnMut() -> Option<[u8; 32]>) -> bool {
-        match generate() {
-            Some(bytes) => {
-                self.zero_buffer();
-                self.buffer = bytes;
-                self.cursor = 0;
-                self.filled = 32;
-                true
-            }
-            None => false,
-        }
+    pub fn refill<E>(
+        &mut self,
+        generate: &mut impl FnMut() -> Result<[u8; 32], E>,
+    ) -> Result<(), Error<E>> {
+        let bytes = generate().map_err(|source| Error {
+            bytes_served: 0,
+            source,
+        })?;
+        self.zero_buffer();
+        self.buffer = bytes;
+        self.cursor = 0;
+        self.filled = 32;
+        Ok(())
     }
 
-    /// Fill `out` with the pool's bytes, in order, and answer how many were written. Gathers across
-    /// as many refills as `out` needs, so a request can straddle generations without the caller
-    /// ever seeing the seam, and returns a **short count** rather than zeros when the device stops
-    /// answering mid-gather: the bytes of `out` past the count are left as they were.
+    /// Fill all of `out` with the pool's bytes, in order. Gathers across as many refills as `out`
+    /// needs, so a request can straddle generations without the caller ever seeing the seam.
     ///
     /// Each byte is zeroed in the buffer as it is copied out, as [`take`](Pool::take) does, and the
     /// copy in `out` is the caller's to clear.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the generator refuses mid-gather. Its `bytes_served` bytes at the front of
+    /// `out` are written, and the bytes past them are left as they were, never padded with zeros.
     ///
     /// ```
     /// # // On a worker with a deadline, as the `Pool` example is: a doctest that spins never fails.
@@ -734,10 +851,10 @@ impl Pool {
     /// use jh7110_entropy::Pool;
     ///
     /// // Forty bytes from a device that answers 32 at a time: two generations, no seam.
-    /// let mut generate = || Some([0xab; 32]);
+    /// let mut generate = || Ok::<_, &str>([0xab; 32]);
     /// let mut pool = Pool::new();
     /// let mut out = [0u8; 40];
-    /// assert_eq!(pool.take_into(&mut out, &mut generate), 40);
+    /// assert_eq!(pool.take_into(&mut out, &mut generate), Ok(()));
     /// assert_eq!(out, [0xab; 40]);
     /// assert_eq!(pool.remaining_bytes(), 24);
     /// # let _ = done.send(());
@@ -746,16 +863,18 @@ impl Pool {
     /// #     .recv_timeout(std::time::Duration::from_secs(5))
     /// #     .expect("the example panicked (see above), or take_into never returned");
     /// ```
-    #[must_use]
-    pub fn take_into(
+    pub fn take_into<E>(
         &mut self,
         out: &mut [u8],
-        generate: &mut impl FnMut() -> Option<[u8; 32]>,
-    ) -> usize {
+        generate: &mut impl FnMut() -> Result<[u8; 32], E>,
+    ) -> Result<(), Error<E>> {
         let mut served = 0;
         while served < out.len() {
-            if self.cursor == self.filled && !self.refill(generate) {
-                break;
+            if self.cursor == self.filled {
+                self.refill(generate).map_err(|error| Error {
+                    bytes_served: served,
+                    source: error.source,
+                })?;
             }
             let run = (out.len() - served).min(self.filled - self.cursor);
             let from = &mut self.buffer[self.cursor..self.cursor + run];
@@ -764,28 +883,32 @@ impl Pool {
             self.cursor += run;
             served += run;
         }
-        served
+        Ok(())
     }
 
     /// Take `byte_count` bytes, as a [`TakenBytes`]: [`take_into`](Pool::take_into) into an
-    /// eight-byte array, read back as one little-endian word. It gathers across a refill boundary
-    /// and returns a **short count** rather than zeros when the device stops answering, as
-    /// `take_into` does.
+    /// eight-byte array, read back as one little-endian word. It gathers across a refill boundary,
+    /// as `take_into` does.
     ///
     /// **`byte_count` is clamped to [`WORD_BYTES`]**, because the answer is one 64-bit word and
     /// there is nowhere to put a ninth byte.
-    pub fn take(
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the generator refuses mid-gather. The `bytes_served` bytes it drained from the
+    /// pool are not returned: no caller gets a word with fewer bytes than it asked for.
+    pub fn take<E>(
         &mut self,
-        byte_count: u64,
-        generate: &mut impl FnMut() -> Option<[u8; 32]>,
-    ) -> TakenBytes {
-        let mut bytes = [0u8; WORD_BYTES as usize];
-        let wanted = byte_count.min(WORD_BYTES) as usize;
-        let served = self.take_into(&mut bytes[..wanted], generate);
-        TakenBytes {
-            byte_count: served as u64,
+        byte_count: usize,
+        generate: &mut impl FnMut() -> Result<[u8; 32], E>,
+    ) -> Result<TakenBytes, Error<E>> {
+        let mut bytes = [0u8; WORD_BYTES];
+        let wanted = byte_count.min(WORD_BYTES);
+        self.take_into(&mut bytes[..wanted], generate)?;
+        Ok(TakenBytes {
+            byte_count: wanted,
             word: u64::from_le_bytes(bytes),
-        }
+        })
     }
 
     /// Zero every byte of the buffer, served or not. `black_box` keeps the compiler from dropping
@@ -796,6 +919,8 @@ impl Pool {
     }
 }
 
+pub mod sequence;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -803,16 +928,50 @@ mod tests {
     /// A seeded core in 256-bit mode with nothing in flight: the `STAT` a bring-up leaves.
     const IDLE: u32 = STATUS_SEEDED | STATUS_256_BIT_OUTPUT;
 
+    /// `generation_outcome` over two bare words, as the tests have always called it.
+    fn outcome(status: u32, interrupt_status: u32, random_numbers: [u32; 8]) -> GenerationOutcome {
+        generation_outcome(
+            Status::from_bits(status),
+            InterruptStatus::from_bits(interrupt_status),
+            random_numbers,
+        )
+    }
+
+    #[test]
+    fn debug_names_the_outcome_and_never_prints_the_bytes() {
+        let ready = outcome(IDLE, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0x5a5a_5a5a; 8]);
+        assert_eq!(std::format!("{ready:?}"), "Ready(..)");
+        assert_eq!(std::format!("{:?}", GenerationOutcome::Lockup), "Lockup");
+        assert_eq!(
+            std::format!("{:?}", GenerationOutcome::NotReady),
+            "NotReady"
+        );
+        assert_eq!(
+            std::format!("{:?}", GenerationOutcome::Unseeded),
+            "Unseeded"
+        );
+        assert_eq!(
+            std::format!("{:?}", GenerationOutcome::WrongOutputWidth),
+            "WrongOutputWidth"
+        );
+    }
+
+    #[test]
+    fn the_status_words_carry_their_bits_unchanged() {
+        assert_eq!(Status::from_bits(0x8000_0201).bits(), 0x8000_0201);
+        assert_eq!(InterruptStatus::from_bits(0x1f).bits(), 0x1f);
+    }
+
     #[test]
     fn not_ready_when_neither_bit_is_set() {
-        assert_eq!(
-            generation_outcome(IDLE, 0, [0; 8]),
+        assert!(matches!(
+            outcome(IDLE, 0, [0; 8]),
             GenerationOutcome::NotReady
-        );
-        assert_eq!(
-            generation_outcome(IDLE, INTERRUPT_STATUS_SEED_DONE, [0xffff_ffff; 8]),
+        ));
+        assert!(matches!(
+            outcome(IDLE, INTERRUPT_STATUS_SEED_DONE, [0xffff_ffff; 8]),
             GenerationOutcome::NotReady
-        );
+        ));
     }
 
     #[test]
@@ -827,7 +986,7 @@ mod tests {
             0x1c1b_1a19,
             0x201f_1e1d,
         ];
-        match generation_outcome(IDLE, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers) {
+        match outcome(IDLE, INTERRUPT_STATUS_RANDOM_NUMBER_READY, random_numbers) {
             GenerationOutcome::Ready(bytes) => {
                 let expected: [u8; 32] = core::array::from_fn(|i| (i + 1) as u8);
                 assert_eq!(bytes, expected);
@@ -841,21 +1000,21 @@ mod tests {
         // The failure this prevents: `RAND_RDY` is latched and write-1-to-clear, so it can be
         // standing from before this driver ran. Believing it on a core whose `STAT` says it was
         // never seeded is how a driver serves a register file nobody put entropy into.
-        assert_eq!(
-            generation_outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0xffff_ffff; 8]),
+        assert!(matches!(
+            outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0xffff_ffff; 8]),
             GenerationOutcome::Unseeded
-        );
+        ));
         // ...and a fault still outranks it, because a reseeding register file is not a "just
         // reseed it" situation, it is one already in progress.
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 0,
                 INTERRUPT_STATUS_RANDOM_NUMBER_READY
                     | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0; 8]
             ),
             GenerationOutcome::Lockup
-        );
+        ));
     }
 
     #[test]
@@ -881,37 +1040,37 @@ mod tests {
 
     #[test]
     fn lockup_beats_ready_in_the_same_snapshot() {
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 IDLE,
                 INTERRUPT_STATUS_RANDOM_NUMBER_READY
                     | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0xffff_ffff; 8]
             ),
             GenerationOutcome::Lockup
-        );
+        ));
     }
 
     #[test]
     fn lockup_alone_is_reported_even_with_no_rand_rdy() {
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 IDLE,
                 INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0; 8]
             ),
             GenerationOutcome::Lockup
-        );
+        ));
     }
 
     #[test]
     fn seed_done_alone_is_not_confused_with_rand_rdy() {
         // SEED_DONE (bit 1) and RAND_RDY (bit 0) are adjacent; a shift-by-one bug here would pass
         // every other test in this file and fail silently on real hardware after a reseed.
-        assert_eq!(
-            generation_outcome(IDLE, INTERRUPT_STATUS_SEED_DONE, [0; 8]),
+        assert!(matches!(
+            outcome(IDLE, INTERRUPT_STATUS_SEED_DONE, [0; 8]),
             GenerationOutcome::NotReady
-        );
+        ));
     }
 
     /// **A 128-bit answer is refused.** With `STAT.R256` clear only four words carry the
@@ -920,24 +1079,24 @@ mod tests {
     #[test]
     fn a_128_bit_answer_is_refused() {
         for interrupt_status in [0, INTERRUPT_STATUS_RANDOM_NUMBER_READY] {
-            assert_eq!(
-                generation_outcome(STATUS_SEEDED, interrupt_status, [0xffff_ffff; 8]),
+            assert!(matches!(
+                outcome(STATUS_SEEDED, interrupt_status, [0xffff_ffff; 8]),
                 GenerationOutcome::WrongOutputWidth
-            );
+            ));
         }
         // A lockup still outranks it, and an unseeded core is still Unseeded first.
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 STATUS_SEEDED,
                 INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0; 8]
             ),
             GenerationOutcome::Lockup
-        );
-        assert_eq!(
-            generation_outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0; 8]),
+        ));
+        assert!(matches!(
+            outcome(0, INTERRUPT_STATUS_RANDOM_NUMBER_READY, [0; 8]),
             GenerationOutcome::Unseeded
-        );
+        ));
     }
 
     /// **Work in flight is `NotReady`, whatever `ISTAT` says.** A `RAND_RDY` latched from the last
@@ -951,26 +1110,28 @@ mod tests {
             STATUS_GENERATING | STATUS_RESEEDING,
         ] {
             for status in [IDLE | in_flight, in_flight, STATUS_SEEDED | in_flight] {
-                assert_eq!(
-                    generation_outcome(
-                        status,
-                        INTERRUPT_STATUS_RANDOM_NUMBER_READY,
-                        [0xffff_ffff; 8]
+                assert!(
+                    matches!(
+                        outcome(
+                            status,
+                            INTERRUPT_STATUS_RANDOM_NUMBER_READY,
+                            [0xffff_ffff; 8]
+                        ),
+                        GenerationOutcome::NotReady
                     ),
-                    GenerationOutcome::NotReady,
                     "STAT {status:#010x}"
                 );
             }
         }
         // A lockup is still reported while a reseed runs.
-        assert_eq!(
-            generation_outcome(
+        assert!(matches!(
+            outcome(
                 IDLE | STATUS_RESEEDING,
                 INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 [0; 8]
             ),
             GenerationOutcome::Lockup
-        );
+        ));
     }
 
     /// `status` decoding, at the four values a tree can carry, one it cannot, and the absent
@@ -1021,13 +1182,13 @@ mod tests {
             let mut generate = || {
                 let block = core::array::from_fn(|i| next.wrapping_add(i as u8));
                 next = next.wrapping_add(32);
-                Some(block)
+                Ok::<_, &str>(block)
             };
             let mut pool = Pool::new();
             let mut seen = [0u32; 256];
             // 40 draws of 8 bytes is 320 bytes, ten generations, so the seam is crossed nine times.
             for _ in 0..40 {
-                let taken = pool.take(8, &mut generate);
+                let taken = pool.take(8, &mut generate).unwrap();
                 assert_eq!(taken.byte_count, 8);
                 for b in taken.word.to_le_bytes() {
                     seen[b as usize] += 1;
@@ -1050,47 +1211,47 @@ mod tests {
             let mut which = 0u8;
             let mut generate = || {
                 which += 1;
-                Some([which; 32])
+                Ok::<_, &str>([which; 32])
             };
             let mut pool = Pool::new();
             // Five-byte draws: the seventh starts at byte 30 of a 32-byte block, so it takes two
             // bytes from block 1 and three from block 2.
             for _ in 0..6 {
-                assert_eq!(pool.take(5, &mut generate).byte_count, 5);
+                assert_eq!(pool.take(5, &mut generate).unwrap().byte_count, 5);
             }
-            let taken = pool.take(5, &mut generate);
+            let taken = pool.take(5, &mut generate).unwrap();
             assert_eq!(taken.byte_count, 5);
             assert_eq!(taken.word.to_le_bytes()[..5], [1, 1, 2, 2, 2]);
         });
     }
 
-    /// **A device that stops answering produces a short count, not zeros.** The distinction is the
-    /// whole of an entropy service's honesty: a client that asked for eight bytes and got four must
-    /// be told four, or it will treat four zeros as entropy.
+    /// **A device that stops answering produces its error, not zeros.** The distinction is the
+    /// whole of an entropy service's honesty: a client that asked for eight bytes must be told
+    /// why it got none, or it will treat eight zeros as entropy.
     #[test]
-    fn a_dry_device_shortens_the_count_rather_than_padding() {
+    fn a_dry_device_returns_its_error_rather_than_padding() {
         within_a_deadline(|| {
             let mut answers = 1;
             let mut generate = || {
                 if answers > 0 {
                     answers -= 1;
-                    Some([0xff; 32])
+                    Ok([0xff; 32])
                 } else {
-                    None
+                    Err("dry")
                 }
             };
             let mut pool = Pool::new();
-            assert_eq!(pool.take(8, &mut generate).byte_count, 8);
+            assert_eq!(pool.take(8, &mut generate).unwrap().byte_count, 8);
             // Drain the one block this generator will ever give: 32 bytes, so three more eights.
             for _ in 0..3 {
-                assert_eq!(pool.take(8, &mut generate).byte_count, 8);
+                assert_eq!(pool.take(8, &mut generate).unwrap().byte_count, 8);
             }
             assert_eq!(
                 pool.take(8, &mut generate),
-                TakenBytes {
-                    byte_count: 0,
-                    word: 0
-                }
+                Err(Error {
+                    bytes_served: 0,
+                    source: "dry"
+                })
             );
         });
     }
@@ -1100,14 +1261,14 @@ mod tests {
     #[test]
     fn a_served_byte_is_zeroed_behind_the_cursor() {
         within_a_deadline(|| {
-            let mut generate = || Some([0xa5; 32]);
+            let mut generate = || Ok::<_, &str>([0xa5; 32]);
             let mut pool = Pool::new();
             assert_eq!(
                 pool.take(8, &mut generate),
-                TakenBytes {
+                Ok(TakenBytes {
                     byte_count: 8,
                     word: 0xa5a5_a5a5_a5a5_a5a5
-                }
+                })
             );
             assert_eq!(pool.buffer[..8], [0u8; 8]);
             assert_eq!(pool.remaining_bytes(), 24);
@@ -1120,18 +1281,25 @@ mod tests {
     #[test]
     fn zero_buffer_clears_every_byte() {
         let mut pool = Pool::new();
-        assert!(pool.refill(&mut || Some([0x5a; 32])));
+        pool.refill(&mut || Ok::<_, &str>([0x5a; 32])).unwrap();
         pool.zero_buffer();
         assert_eq!(pool.buffer, [0u8; 32]);
     }
 
     /// **A refill that gets no answer leaves the pool as it was**, so a dry device never turns
-    /// unserved bytes into zeros a later take would serve.
+    /// unserved bytes into zeros a later take would serve, and the generator's error comes back
+    /// whole.
     #[test]
     fn a_refused_refill_leaves_the_pool_unchanged() {
         let mut pool = Pool::new();
-        assert!(pool.refill(&mut || Some([0x5a; 32])));
-        assert!(!pool.refill(&mut || None));
+        pool.refill(&mut || Ok::<_, &str>([0x5a; 32])).unwrap();
+        assert_eq!(
+            pool.refill(&mut || Err("dry")),
+            Err(Error {
+                bytes_served: 0,
+                source: "dry"
+            })
+        );
         assert_eq!(pool.buffer, [0x5a; 32]);
         assert_eq!(pool.remaining_bytes(), 32);
     }
@@ -1141,7 +1309,7 @@ mod tests {
     #[test]
     fn debug_prints_the_remaining_count_and_not_the_buffer() {
         let mut pool = Pool::new();
-        assert!(pool.refill(&mut || Some([0xa5; 32])));
+        pool.refill(&mut || Ok::<_, &str>([0xa5; 32])).unwrap();
         let printed = format!("{pool:?}");
         assert_eq!(printed, "Pool { remaining_bytes: 32, .. }");
         assert!(!printed.contains("165"));
@@ -1152,14 +1320,14 @@ mod tests {
     #[test]
     fn a_request_larger_than_the_word_is_clamped() {
         within_a_deadline(|| {
-            let mut generate = || Some([0x11; 32]);
+            let mut generate = || Ok::<_, &str>([0x11; 32]);
             let mut pool = Pool::new();
             assert_eq!(
                 pool.take(64, &mut generate),
-                TakenBytes {
+                Ok(TakenBytes {
                     byte_count: 8,
                     word: 0x1111_1111_1111_1111
-                }
+                })
             );
         });
     }
@@ -1377,18 +1545,18 @@ mod tests {
     #[test]
     fn take_returns_rather_than_spinning() {
         assert_eq!(
-            take_within_a_deadline(4, || Some([0xab; 32])),
-            TakenBytes {
+            take_within_a_deadline(4, || Ok([0xab; 32])),
+            Ok(TakenBytes {
                 byte_count: 4,
                 word: 0xabab_abab
-            }
+            })
         );
         assert_eq!(
-            take_within_a_deadline(8, || None),
-            TakenBytes {
-                byte_count: 0,
-                word: 0
-            }
+            take_within_a_deadline(8, || Err("dry")),
+            Err(Error {
+                bytes_served: 0,
+                source: "dry"
+            })
         );
 
         // One answer and then nothing, so a single call crosses from "has bytes" to "dry".
@@ -1397,13 +1565,13 @@ mod tests {
             take_within_a_deadline(8, move || {
                 if answers > 0 {
                     answers -= 1;
-                    Some([0x5a; 32])
+                    Ok([0x5a; 32])
                 } else {
-                    None
+                    Err("dry")
                 }
             })
-            .byte_count,
-            8
+            .map(|taken| taken.byte_count),
+            Ok(8)
         );
     }
 
@@ -1416,46 +1584,52 @@ mod tests {
             let mut array = [0xee_u8; 8];
             let mut generate = || {
                 counter += 1;
-                Some(core::array::from_fn(|i| counter.wrapping_add(i as u8)))
+                Ok::<_, &str>(core::array::from_fn(|i| counter.wrapping_add(i as u8)))
             };
             let count = Pool::new().take_into(&mut array[2..5], &mut generate);
             (count, array)
         });
-        assert_eq!(count, 3);
+        assert_eq!(count, Ok(()));
         assert_eq!(array, [0xee, 0xee, 1, 2, 3, 0xee, 0xee, 0xee]);
     }
 
-    /// **A dry generator gets a count of zero and an untouched slice**, never zeros counted as
-    /// served.
+    /// **A dry generator gets its error with a count of zero and an untouched slice**, never zeros
+    /// counted as served.
     #[test]
     fn take_into_from_a_dry_generator_writes_nothing() {
         let (count, out) = within_a_deadline(|| {
             let mut out = [0xee_u8; 8];
-            let count = Pool::new().take_into(&mut out, &mut || None);
+            let count = Pool::new().take_into(&mut out, &mut || Err("dry"));
             (count, out)
         });
-        assert_eq!(count, 0);
+        assert_eq!(
+            count,
+            Err(Error {
+                bytes_served: 0,
+                source: "dry"
+            })
+        );
         assert_eq!(out, [0xee; 8]);
     }
 
     /// **`take_into` gathers across more than one refill** when the slice is longer than a block:
     /// forty bytes take two generations, served in order with no seam, and the pool keeps the
-    /// second block's last 24 bytes. A generator that stops after one block shortens the count to
-    /// 32 and leaves the rest of the slice as it was.
+    /// second block's last 24 bytes. A generator that stops after one block returns its error with
+    /// a count of 32, and the rest of the slice is left as it was.
     #[test]
     fn take_into_gathers_across_refills() {
         let (count, out, remaining_bytes) = within_a_deadline(|| {
             let mut block = 0u8;
             let mut generate = || {
                 block += 1;
-                Some(core::array::from_fn(|i| block * 100 + i as u8))
+                Ok::<_, &str>(core::array::from_fn(|i| block * 100 + i as u8))
             };
             let mut pool = Pool::new();
             let mut out = [0u8; 40];
             let count = pool.take_into(&mut out, &mut generate);
             (count, out, pool.remaining_bytes())
         });
-        assert_eq!(count, 40);
+        assert_eq!(count, Ok(()));
         let expected: [u8; 40] = core::array::from_fn(|i| {
             if i < 32 {
                 100 + i as u8
@@ -1471,25 +1645,57 @@ mod tests {
             let mut generate = || {
                 if answers > 0 {
                     answers -= 1;
-                    Some([0x5a; 32])
+                    Ok([0x5a; 32])
                 } else {
-                    None
+                    Err("dry")
                 }
             };
             let mut out = [0xee_u8; 40];
             let count = Pool::new().take_into(&mut out, &mut generate);
             (count, out)
         });
-        assert_eq!(count, 32);
+        assert_eq!(
+            count,
+            Err(Error {
+                bytes_served: 32,
+                source: "dry"
+            })
+        );
         assert_eq!(out[..32], [0x5a; 32]);
         assert_eq!(out[32..], [0xee; 8]);
     }
 
+    /// **The message says how far the request got, and the cause stays out of it.** The
+    /// generator's error is reached through `source`, as decision rule 3 of the error convention
+    /// gives it, so a caller printing the chain sees each level once.
+    #[test]
+    fn the_error_message_carries_the_count_and_the_source_carries_the_cause() {
+        #[derive(Debug)]
+        struct Lockup;
+        impl core::fmt::Display for Lockup {
+            fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                formatter.write_str("the core locked up")
+            }
+        }
+        impl core::error::Error for Lockup {}
+
+        let error = Error {
+            bytes_served: 5,
+            source: Lockup,
+        };
+        assert_eq!(
+            error.to_string(),
+            "the generator refused after 5 bytes were served"
+        );
+        let cause = core::error::Error::source(&error).expect("the generator's error");
+        assert_eq!(cause.to_string(), "the core locked up");
+    }
+
     /// A fresh [`Pool`] per call, because the point is the call and not the history.
     fn take_within_a_deadline(
-        byte_count: u64,
-        mut generate: impl FnMut() -> Option<[u8; 32]> + Send + 'static,
-    ) -> TakenBytes {
+        byte_count: usize,
+        mut generate: impl FnMut() -> Result<[u8; 32], &'static str> + Send + 'static,
+    ) -> Result<TakenBytes, Error<&'static str>> {
         within_a_deadline(move || Pool::new().take(byte_count, &mut generate))
     }
 

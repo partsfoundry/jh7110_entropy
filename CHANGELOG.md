@@ -5,10 +5,16 @@ sentence beside it.
 
 ## Unreleased
 
+- A `sequence` module runs the bring-up and generation sequences over a `RegisterAccess` trait
+  the caller implements with 32-bit reads and writes at `u32` offsets. `bring_up`, `reseed` and
+  `generate` each take the caller's poll bound and return a `SequenceError` that says why they
+  gave up. Each waits until no command is in flight before writing one, and `generate` reads the
+  eight `RAND` words before it acknowledges `RAND_RDY`. A new proof covers both rules, and the
+  example now calls these functions.
 - `#![forbid(unsafe_code)]`: the crate had no `unsafe`, and now the compiler holds it to that.
-- `#[must_use]` on `interrupt_line`, `is_status_okay`, `output_bytes`, `Pool::refill` and
-  `Pool::take_into`, and on the types `GenerationOutcome` and `TakenBytes`, so the compiler warns a
-  caller that drops an answer.
+- `#[must_use]` on `interrupt_line`, `is_status_okay` and `output_bytes`, and on the types
+  `GenerationOutcome` and `TakenBytes`, so the compiler warns a caller that drops an answer. The
+  pool's methods return a `Result`, which carries the warning already.
 - `Pool::take_into` copies each run of bytes with `copy_from_slice` and zeroes the run with `fill`,
   in place of a loop over single bytes. It serves the same bytes and leaves the same zeros behind.
 - An example, `examples/polling_driver.rs`, runs the bring-up and generation sequence against a
@@ -16,8 +22,29 @@ sentence beside it.
   carry examples in their documentation.
 - The documentation of `WORD_BYTES`, `Pool::remaining_bytes` and `Pool::take` says what each
   answers, and no longer describes a caller.
+- Breaking: the generator handed to `Pool::refill`, `Pool::take_into` and `Pool::take` returns
+  `Result<[u8; 32], E>` in place of `Option<[u8; 32]>`, so a lockup, an unseeded core and a
+  timeout each keep their reason. The three return `Result<_, Error<E>>`: `refill` in place of a
+  `bool`, `take_into` in place of a count, and `take` in place of a `TakenBytes` with a short
+  count. `Error<E>` carries `bytes_served` and the generator's error as `source`, implements
+  `Display` and, when `E` does, `core::error::Error`, under the crates' error convention.
+- The proof `a_refusing_generator_shortens_the_count` is now
+  `a_refusing_generator_reports_the_count_and_never_pads`, over `take_into`, and checks that the
+  bytes past the count keep their old value.
 - Breaking: the 26 register offsets in `registers` are `u32`, the width every register of the block
   fits in.
+- Breaking: `generation_outcome` takes a `Status` and an `InterruptStatus`, one type per status
+  register, in place of two `u32` words, so a call with the two swapped no longer compiles. Each
+  wraps the word with `from_bits` and gives it back with `bits`.
+- Breaking: `GenerationOutcome` is no longer `Clone`, `Copy`, `PartialEq` or `Eq`, and its `Debug`
+  prints `Ready(..)` without the 32 bytes. Compare an outcome with `matches!`.
+- Breaking: `GenerationOutcome` is `#[non_exhaustive]`; a `match` on it needs a wildcard arm.
+- Breaking: `Discovered` is gone. No function took or returned it, and it had no place for the
+  clocks and reset the node names. `COMPATIBLES`, `interrupt_line` and `is_status_okay` stay.
+- Breaking: `Pool` is no longer `PartialEq` or `Eq`, which compared the bytes the pool still held.
+- Breaking: `Pool::take` takes its count as a `usize`, and `TakenBytes::byte_count` and
+  `WORD_BYTES` are `usize`, as `take_into` and `remaining_bytes` already were. `TakenBytes::word`
+  stays a `u64`.
 
 ## 0.3.0-pre.2
 
