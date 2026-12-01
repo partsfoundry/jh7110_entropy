@@ -73,11 +73,11 @@ pub mod registers {
     /// Command register: write [`super::CONTROL_COMMAND_GENERATE`] or [`super::CONTROL_COMMAND_RESEED`].
     #[doc(alias = "JH7110_TRNG_CTRL")]
     #[doc(alias = "CTRL")]
-    pub const CONTROL_REGISTER: u64 = 0x00;
+    pub const CONTROL_REGISTER: u32 = 0x00;
     /// Status register: read-only, [`super::STATUS_SEEDED`] / `RAND_GENERATING` /
     /// [`super::STATUS_RESEEDING`].
     #[doc(alias = "STAT")]
-    pub const STATUS_REGISTER: u64 = 0x04;
+    pub const STATUS_REGISTER: u32 = 0x04;
     /// Output width mode: [`super::MODE_256_BIT_OUTPUT`] selects a 256-bit rather than a 128-bit `RAND`
     /// answer.
     ///
@@ -88,100 +88,100 @@ pub mod registers {
     /// `STAT.R256` ([`super::STATUS_256_BIT_OUTPUT`]) reports the current width, and all three cited drivers
     /// write `MODE` during bring-up.
     #[doc(alias = "MODE")]
-    pub const MODE_REGISTER: u64 = 0x08;
+    pub const MODE_REGISTER: u32 = 0x08;
     /// Status-mode register: `MISSION_MODE`, `NONCE_MODE` and `MAX_REJECTS` per \[trm\]. None of
     /// the three drivers cited here writes a value of its own into it (mainline leaves it alone
     /// entirely and the vendor driver writes back what it read), so this crate names the offset
     /// and [`super::STATUS_MODE_MISSION_MODE`] without proposing a write.
     #[doc(alias = "SMODE")]
-    pub const STATUS_MODE_REGISTER: u64 = 0x0C;
+    pub const STATUS_MODE_REGISTER: u32 = 0x0C;
     /// Interrupt enable: the four `super::INTERRUPT_ENABLE_*` contribution bits plus [`super::INTERRUPT_ENABLE_GLOBAL`].
     /// **Enabling a contribution here is about the interrupt request (IRQ) pin, not about whether [`INTERRUPT_STATUS_REGISTER`] latches**;
     /// see [`super::INTERRUPT_STATUS_DOCUMENTED_BITS_MASK`].
     #[doc(alias = "JH7110_TRNG_IENABLE")]
     #[doc(alias = "IE")]
-    pub const INTERRUPT_ENABLE_REGISTER: u64 = 0x10;
+    pub const INTERRUPT_ENABLE_REGISTER: u32 = 0x10;
     /// Interrupt status, and **\[trm\]'s register map marks it `R/W1C`**: a bit is acknowledged by
     /// writing a one to it, as \[driver\] and \[netbsd\] both do. A driver that only ever reads
     /// this register sees `RAND_RDY` stay set forever after the first generation.
     #[doc(alias = "JH7110_TRNG_ISTATUS")]
     #[doc(alias = "ISTAT")]
-    pub const INTERRUPT_STATUS_REGISTER: u64 = 0x14;
+    pub const INTERRUPT_STATUS_REGISTER: u32 = 0x14;
     /// Read-only fields fixed when the block was built: `MISSION_MODE_RESET_STATE`,
     /// `RAND_SEED_AVAIL` and `MAX_RAND_LENGTH` \[trm\], decoded by the `super::FEATURES_*`
     /// constants. Named so a bench session can dump and decode it; nothing here reads it.
     #[doc(alias = "FEATURES")]
-    pub const FEATURES_REGISTER: u64 = 0x1C;
+    pub const FEATURES_REGISTER: u32 = 0x1C;
     /// The eight output words. Populated once `ISTAT.RAND_RDY` is set. See [`RANDOM_NUMBER_1_REGISTER`]..[`RANDOM_NUMBER_7_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA0")]
     #[doc(alias = "RAND0")]
-    pub const RANDOM_NUMBER_0_REGISTER: u64 = 0x20;
+    pub const RANDOM_NUMBER_0_REGISTER: u32 = 0x20;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA1")]
     #[doc(alias = "RAND1")]
-    pub const RANDOM_NUMBER_1_REGISTER: u64 = 0x24;
+    pub const RANDOM_NUMBER_1_REGISTER: u32 = 0x24;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA2")]
     #[doc(alias = "RAND2")]
-    pub const RANDOM_NUMBER_2_REGISTER: u64 = 0x28;
+    pub const RANDOM_NUMBER_2_REGISTER: u32 = 0x28;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA3")]
     #[doc(alias = "RAND3")]
-    pub const RANDOM_NUMBER_3_REGISTER: u64 = 0x2C;
+    pub const RANDOM_NUMBER_3_REGISTER: u32 = 0x2C;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA4")]
     #[doc(alias = "RAND4")]
-    pub const RANDOM_NUMBER_4_REGISTER: u64 = 0x30;
+    pub const RANDOM_NUMBER_4_REGISTER: u32 = 0x30;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA5")]
     #[doc(alias = "RAND5")]
-    pub const RANDOM_NUMBER_5_REGISTER: u64 = 0x34;
+    pub const RANDOM_NUMBER_5_REGISTER: u32 = 0x34;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA6")]
     #[doc(alias = "RAND6")]
-    pub const RANDOM_NUMBER_6_REGISTER: u64 = 0x38;
+    pub const RANDOM_NUMBER_6_REGISTER: u32 = 0x38;
     /// See [`RANDOM_NUMBER_0_REGISTER`].
     #[doc(alias = "JH7110_TRNG_DATA7")]
     #[doc(alias = "RAND7")]
-    pub const RANDOM_NUMBER_7_REGISTER: u64 = 0x3C;
+    pub const RANDOM_NUMBER_7_REGISTER: u32 = 0x3C;
     /// The eight seed words. The host writes a seed of its own choosing here for a nonce reseed,
     /// and \[trm\] says the test modes also read internal state through them. This crate never
     /// seeds by nonce (it asks the ring oscillator for a random reseed instead), so these are
     /// offsets only.
     #[doc(alias = "SEED0")]
-    pub const SEED_0_REGISTER: u64 = 0x40;
+    pub const SEED_0_REGISTER: u32 = 0x40;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED1")]
-    pub const SEED_1_REGISTER: u64 = 0x44;
+    pub const SEED_1_REGISTER: u32 = 0x44;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED2")]
-    pub const SEED_2_REGISTER: u64 = 0x48;
+    pub const SEED_2_REGISTER: u32 = 0x48;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED3")]
-    pub const SEED_3_REGISTER: u64 = 0x4C;
+    pub const SEED_3_REGISTER: u32 = 0x4C;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED4")]
-    pub const SEED_4_REGISTER: u64 = 0x50;
+    pub const SEED_4_REGISTER: u32 = 0x50;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED5")]
-    pub const SEED_5_REGISTER: u64 = 0x54;
+    pub const SEED_5_REGISTER: u32 = 0x54;
     /// See [`SEED_0_REGISTER`].
     #[doc(alias = "SEED6")]
-    pub const SEED_6_REGISTER: u64 = 0x58;
+    pub const SEED_6_REGISTER: u32 = 0x58;
     /// See [`SEED_0_REGISTER`]. The set runs `SEED0`..`SEED7` at `0x40`..`0x5C`.
     #[doc(alias = "SEED7")]
-    pub const SEED_7_REGISTER: u64 = 0x5C;
+    pub const SEED_7_REGISTER: u32 = 0x5C;
     /// Auto-reseed request-count threshold, and **zero is what disables it**: per \[trm\], a
     /// `RQSTS` field of 0 turns the `AUTO_RQSTS` alarm off, and any other value is what the
     /// block's internal countdown starts from. \[driver\] writes its `autoreq` module parameter
     /// here during init, which defaults to 0, so upstream's default bring-up disables the alarm
     /// rather than leaving whatever the reset value is in place.
     #[doc(alias = "AUTO_RQSTS")]
-    pub const AUTOMATIC_RESEED_REQUESTS_REGISTER: u64 = 0x60;
+    pub const AUTOMATIC_RESEED_REQUESTS_REGISTER: u32 = 0x60;
     /// Auto-reseed age (time) threshold. Same shape as [`AUTOMATIC_RESEED_REQUESTS_REGISTER`]: 0 disables the `AUTO_AGE`
     /// alarm, and \[driver\] writes 0 there at init via its `autoage` parameter.
     #[doc(alias = "AUTO_AGE")]
-    pub const AUTOMATIC_RESEED_AGE_REGISTER: u64 = 0x64;
+    pub const AUTOMATIC_RESEED_AGE_REGISTER: u32 = 0x64;
     /// Read-only fields describing how the block was configured when built \[trm\] (the register
     /// \[trm\] itself calls `BUILD_CONFIG`), decoded by the `super::BUILD_CONFIGURATION_*`
     /// constants. The highest offset the register map defines, which is
@@ -189,7 +189,7 @@ pub mod registers {
     #[doc(alias = "JH7110_TRNG_BCONF")]
     #[doc(alias = "BUILD_CONFIG")]
     #[doc(alias = "BUILD_CONFIGURATION")]
-    pub const BUILD_CONFIGURATION_REGISTER: u64 = 0x68;
+    pub const BUILD_CONFIGURATION_REGISTER: u32 = 0x68;
 }
 
 /// `CTRL`: execute a no-operation (NOP) command (`EXEC_NOP` in the vendor driver). \[trm\] lists it as one of the command
@@ -1336,8 +1336,8 @@ mod tests {
             RANDOM_NUMBER_7_REGISTER,
         ];
         for (i, (&seed, &random_number)) in seeds.iter().zip(&random_numbers).enumerate() {
-            assert_eq!(seed, 0x40 + 4 * i as u64);
-            assert_eq!(random_number, 0x20 + 4 * i as u64);
+            assert_eq!(seed, 0x40 + 4 * i as u32);
+            assert_eq!(random_number, 0x20 + 4 * i as u32);
         }
     }
 

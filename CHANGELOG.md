@@ -16,6 +16,8 @@ sentence beside it.
   carry examples in their documentation.
 - The documentation of `WORD_BYTES`, `Pool::remaining_bytes` and `Pool::take` says what each
   answers, and no longer describes a caller.
+- Breaking: the 26 register offsets in `registers` are `u32`, the width every register of the block
+  fits in.
 
 ## 0.3.0-pre.2
 
