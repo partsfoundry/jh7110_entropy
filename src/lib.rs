@@ -5,7 +5,8 @@
 //! generation succeeded, failed or is running.
 //!
 //! It never dereferences a pointer, so it is host-testable and Kani-reachable; the caller maps the
-//! register window and does the volatile reads. `ISTAT.RAND_RDY` counts only when `STAT.SEEDED` is
+//! register window and does the volatile reads, through [`sequence::RegisterAccess`], over which
+//! [`sequence`] runs the bring-up and generation. `ISTAT.RAND_RDY` counts only when `STAT.SEEDED` is
 //! set (NetBSD's rule), and `ISTAT.LFSR_LOCKUP`, the one hardware fault signal, is
 //! [`GenerationOutcome::Lockup`]. The README's "Hardware evidence" section says which commit ran on a
 //! board and what it established; the quality of the randomness is unmeasured.
@@ -917,6 +918,8 @@ impl Pool {
         core::hint::black_box(&mut self.buffer);
     }
 }
+
+pub mod sequence;
 
 #[cfg(test)]
 mod tests {
