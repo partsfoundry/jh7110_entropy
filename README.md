@@ -51,6 +51,9 @@ timeout: you pick them, ideally from a measurement on your board. On the one boa
 at most 50.75 microseconds, so a bound well above those leaves margin; one board is not a
 datasheet figure. Wrap `Pool` and the register access in one lock; `Pool` does no locking of its own.
 
+`examples/polling_driver.rs` runs that whole sequence against a register file held in memory and
+feeds the bytes to a `Pool`: `cargo run --example polling_driver`.
+
 ## What is proven
 
 Six Kani harnesses exhaust `generation_outcome`, the function that turns one snapshot of the status

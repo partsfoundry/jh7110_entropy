@@ -1,4 +1,5 @@
 #![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
 //! The `StarFive` JH7110 true random number generator (TRNG), as pure logic: the register layout,
 //! what each of the chip's two device trees calls the block, and the decision of whether a
 //! generation succeeded, failed or is running.
@@ -447,6 +448,20 @@ pub struct Discovered {
 
 /// Decode a node's `interrupts` property to the PLIC line, \[binding\]'s single big-endian cell.
 /// `None` when the property is shorter than one cell.
+///
+/// # Examples
+///
+/// ```
+/// use jh7110_entropy::interrupt_line;
+///
+/// // The vendor tree's `interrupts = <30>`, one big-endian cell.
+/// assert_eq!(interrupt_line(&[0, 0, 0, 30]), Some(30));
+/// // A second cell, if a tree carries one, is not read.
+/// assert_eq!(interrupt_line(&[0, 0, 0, 30, 0, 0, 0, 4]), Some(30));
+/// // Shorter than one cell: no line.
+/// assert_eq!(interrupt_line(&[0, 30]), None);
+/// ```
+#[must_use]
 pub fn interrupt_line(value: &[u8]) -> Option<u32> {
     value
         .get(0..4)
@@ -462,6 +477,7 @@ pub fn interrupt_line(value: &[u8]) -> Option<u32> {
 /// The value is a null (NUL) terminated string in the tree, so both the terminated and the unterminated
 /// forms are matched rather than trimmed: a four-way `matches!` says exactly which byte strings
 /// count, where a trim would have to decide what an empty or multi-string value means.
+#[must_use]
 pub fn is_status_okay(value: Option<&[u8]>) -> bool {
     value.is_none_or(|v| matches!(v, b"okay\0" | b"ok\0" | b"okay" | b"ok"))
 }
@@ -473,6 +489,7 @@ pub fn is_status_okay(value: Option<&[u8]>) -> bool {
 /// caller is expected to handle (retry after reseed), not a bug; `Unseeded` and `WrongOutputWidth`
 /// each name the bring-up step a caller repeats before asking again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
 pub enum GenerationOutcome {
     /// A generation completed cleanly. The 32 bytes are `RAND0..RAND7`, little-endian, word 0
     /// first: see [`output_bytes`].
@@ -548,6 +565,17 @@ pub fn generation_outcome(
 /// would change the bytes without adding unpredictability an attacker could not undo. Conditioning,
 /// if a caller wants it, belongs to the caller's entropy pool. This is data movement, not
 /// conditioning.
+///
+/// # Examples
+///
+/// ```
+/// use jh7110_entropy::output_bytes;
+///
+/// let bytes = output_bytes([0x0403_0201, 0x0807_0605, 0, 0, 0, 0, 0, 0xffee_ddcc]);
+/// assert_eq!(&bytes[..8], &[1, 2, 3, 4, 5, 6, 7, 8]);
+/// assert_eq!(&bytes[28..], &[0xcc, 0xdd, 0xee, 0xff]);
+/// ```
+#[must_use]
 pub fn output_bytes(random_numbers: [u32; 8]) -> [u8; 32] {
     let mut out = [0u8; 32];
     for (i, word) in random_numbers.iter().enumerate() {
@@ -556,9 +584,7 @@ pub fn output_bytes(random_numbers: [u32; 8]) -> [u8; 32] {
     out
 }
 
-/// How many bytes fit in the one word [`Pool::take`] answers with. Eight, one
-/// `u64`: this crate is the device's logic and knows nothing about any wire format, so a caller
-/// whose protocol carries a different count clamps to its own.
+/// How many bytes fit in the one word [`Pool::take`] answers with: eight, the bytes of one `u64`.
 pub const WORD_BYTES: u64 = 8;
 
 /// What one [`Pool::take`] served: how many bytes, and the bytes themselves as one little-endian
@@ -567,6 +593,7 @@ pub const WORD_BYTES: u64 = 8;
 /// The bytes of `word` above `byte_count` are zero, so a short count never reads as more bytes
 /// than it carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
 pub struct TakenBytes {
     /// How many bytes were served, at most [`WORD_BYTES`]. Fewer than asked for means the
     /// generator stopped answering.
@@ -655,8 +682,8 @@ impl Pool {
         }
     }
 
-    /// How many bytes are left before the next generation. Test and diagnostic support; the
-    /// program reports it once, in its readiness message.
+    /// How many bytes the pool still holds: the number [`take_into`](Pool::take_into) serves
+    /// before it next calls the generator.
     #[must_use]
     pub const fn remaining_bytes(&self) -> usize {
         self.filled - self.cursor
@@ -666,6 +693,19 @@ impl Pool {
     /// answer, which the caller reports rather than retries forever; the pool is then unchanged.
     ///
     /// The bytes discarded are zeroed before the new ones are written over them.
+    ///
+    /// ```
+    /// use jh7110_entropy::Pool;
+    ///
+    /// let mut pool = Pool::new();
+    /// assert!(pool.refill(&mut || Some([0xab; 32])));
+    /// assert_eq!(pool.remaining_bytes(), 32);
+    ///
+    /// // A generator that does not answer leaves the pool as it was.
+    /// assert!(!pool.refill(&mut || None));
+    /// assert_eq!(pool.remaining_bytes(), 32);
+    /// ```
+    #[must_use]
     pub fn refill(&mut self, generate: &mut impl FnMut() -> Option<[u8; 32]>) -> bool {
         match generate() {
             Some(bytes) => {
@@ -706,6 +746,7 @@ impl Pool {
     /// #     .recv_timeout(std::time::Duration::from_secs(5))
     /// #     .expect("the example panicked (see above), or take_into never returned");
     /// ```
+    #[must_use]
     pub fn take_into(
         &mut self,
         out: &mut [u8],
@@ -717,11 +758,9 @@ impl Pool {
                 break;
             }
             let run = (out.len() - served).min(self.filled - self.cursor);
-            for i in 0..run {
-                let at = self.cursor + i;
-                out[served + i] = self.buffer[at];
-                self.buffer[at] = 0;
-            }
+            let from = &mut self.buffer[self.cursor..self.cursor + run];
+            out[served..served + run].copy_from_slice(from);
+            from.fill(0);
             self.cursor += run;
             served += run;
         }
@@ -734,8 +773,7 @@ impl Pool {
     /// `take_into` does.
     ///
     /// **`byte_count` is clamped to [`WORD_BYTES`]**, because the answer is one 64-bit word and
-    /// there is nowhere to put a ninth byte. A caller whose protocol already clamps to 8 never
-    /// reaches this clamp.
+    /// there is nowhere to put a ninth byte.
     pub fn take(
         &mut self,
         byte_count: u64,

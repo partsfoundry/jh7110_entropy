@@ -3,6 +3,20 @@
 One section per release, newest first: what changed and why, so a reader of the diff has the
 sentence beside it.
 
+## Unreleased
+
+- `#![forbid(unsafe_code)]`: the crate had no `unsafe`, and now the compiler holds it to that.
+- `#[must_use]` on `interrupt_line`, `is_status_okay`, `output_bytes`, `Pool::refill` and
+  `Pool::take_into`, and on the types `GenerationOutcome` and `TakenBytes`, so the compiler warns a
+  caller that drops an answer.
+- `Pool::take_into` copies each run of bytes with `copy_from_slice` and zeroes the run with `fill`,
+  in place of a loop over single bytes. It serves the same bytes and leaves the same zeros behind.
+- An example, `examples/polling_driver.rs`, runs the bring-up and generation sequence against a
+  register file in memory and feeds a `Pool`. `interrupt_line`, `output_bytes` and `Pool::refill`
+  carry examples in their documentation.
+- The documentation of `WORD_BYTES`, `Pool::remaining_bytes` and `Pool::take` says what each
+  answers, and no longer describes a caller.
+
 ## 0.3.0-pre.2
 
 - The crate's code is unchanged. The README names version 0.3.0-pre.1 as the one that ran on a
