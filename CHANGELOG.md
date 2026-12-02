@@ -5,11 +5,11 @@ sentence beside it.
 
 ## 0.3.0-pre.3
 
-- The register offsets and bits are cited to the JH7110 Technical Reference Manual's register map,
-  with NetBSD's `jh7110_trng.c` and OpenBSD's `stfrng.c` as cross-checks, in place of the Linux
-  driver they were first read from. No value changed. A test now holds every register offset to
-  the manual's table. The aliases that spelled the vendor driver's names are gone, and OpenBSD's
-  `RNG_CTRL_RANDOMIZE` and `RNG_CTRL_RESEED` are added.
+- The register offsets and bits cite the JH7110 Technical Reference Manual's register map, with
+  NetBSD's `jh7110_trng.c` and OpenBSD's `stfrng.c` as cross-checks, in place of the Linux driver
+  they were first read from. No value changed. A test now holds every register offset to the
+  manual's table. The aliases that spelled the vendor driver's names are gone, and OpenBSD's
+  `RNG_CTRL_RANDOMIZE` and `RNG_CTRL_RESEED` join them.
 - A `sequence` module runs the bring-up and generation sequences over a `RegisterAccess` trait
   the caller implements with 32-bit reads and writes at `u32` offsets. `bring_up`, `reseed` and
   `generate` each take the caller's poll bound and return a `SequenceError` that says why they

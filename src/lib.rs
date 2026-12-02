@@ -22,10 +22,10 @@
 //! - \[netbsd\]: NetBSD's `sys/arch/riscv/starfive/jh7110_trng.c`, revision 1.2 (BSD-2-Clause):
 //!   agrees with \[trm\] on every offset and bit it defines, and is the bring-up and the gate on
 //!   `STAT.SEEDED` this crate follows.
-//! - \[openbsd\]: OpenBSD's `sys/arch/riscv64/dev/stfrng.c`, revision 1.1 (ISC): a polling driver,
-//!   used as a cross-check. It reseeds on `ISTAT.LFSR_LOCKUP` as this crate does. Its `RNG_MODE`
-//!   is defined at `0x0c`, which \[trm\] and \[netbsd\] both call `SMODE`; this crate keeps the
-//!   manual's `MODE` at `0x08`.
+//! - \[openbsd\]: OpenBSD's `sys/arch/riscv64/dev/stfrng.c`, revision 1.1 (Internet Systems
+//!   Consortium (ISC) license): a polling driver and a cross-check. It reseeds on
+//!   `ISTAT.LFSR_LOCKUP` as this crate does. It defines its `RNG_MODE` at `0x0c`, which \[trm\]
+//!   and \[netbsd\] both call `SMODE`; this crate keeps the manual's `MODE` at `0x08`.
 //! - \[binding\]: the device tree binding `starfive,jh7110-trng.yaml` (GPL-2.0-only OR
 //!   BSD-2-Clause): the compatible string, the `reg` window, two clocks, one reset and one
 //!   interrupt. \[netbsd\] and \[openbsd\] match the same compatible string.
