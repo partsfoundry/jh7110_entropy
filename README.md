@@ -277,5 +277,6 @@ Not established:
 
 MIT OR Apache-2.0, at your option: see `LICENSE-MIT` and `LICENSE-APACHE`.
 
-Where the crate's facts come from (the JH7110 manual, with the NetBSD and OpenBSD drivers as
-cross-checks), and why it owes no source a notice, is in [docs/the-crate-carries-facts-not-source-text.md](docs/the-crate-carries-facts-not-source-text.md).
+The crate's facts come from the JH7110 manual, with the NetBSD and OpenBSD drivers as
+cross-checks. An audit of the sources it cited when it was written, and why it owes no source a
+notice, is in [docs/the-crate-carries-facts-not-source-text.md](docs/the-crate-carries-facts-not-source-text.md).

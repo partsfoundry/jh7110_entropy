@@ -320,8 +320,8 @@ pub const INTERRUPT_STATUS_AGE_ALARM: u32 = 1 << 2;
 #[doc(alias = "RQST_ALARM")]
 #[doc(alias = "JH7110_TRNG_ISTATUS_RQST_LOCKUP")]
 pub const INTERRUPT_STATUS_REQUEST_ALARM: u32 = 1 << 3;
-/// `ISTAT` bit 4: the hardware's own fault signal, an SEU (single-event upset) in the LFSR-based
-/// post-processing stage. \[openbsd\] treats this as "reseed and try again", never as "trust the
+/// `ISTAT` bit 4, `LFSR_LOCKUP` in \[trm\]: the hardware's own fault signal, a lockup of the
+/// linear feedback shift register. \[openbsd\] treats this as "reseed and try again", never as "trust the
 /// `RAND` registers anyway"; [`generation_outcome`] gives it priority over `RAND_RDY` in the same
 /// snapshot for the same reason (a register file that says both "ready" and "faulted" at once
 /// must not be read as an answer). This is the one hardware self-check the datasheet documents. It
@@ -345,8 +345,8 @@ pub const INTERRUPT_STATUS_DOCUMENTED_BITS_MASK: u32 = INTERRUPT_STATUS_RANDOM_N
 /// `STAT` bits 16 to 18, `LAST_RESEED`: why the last reseed happened, or [`STATUS_LAST_RESEED_UNSEEDED`].
 /// Shift a masked `STAT` right by [`STATUS_LAST_RESEED_SHIFT`] to read the field's value.
 ///
-/// \[driver\] places the field at bit 16; its width, three bits, is what holds the value 7 that
-/// \[trm\] gives the unseeded state. Neither cited driver reads it, so it is decoded for a bench
+/// \[trm\]'s status figure places the field at bits 18:16, three bits, which hold the value 7 it
+/// gives the unseeded state. Neither cited driver reads it, so it is decoded for a bench
 /// dump and nothing here acts on it.
 #[doc(alias = "LAST_RESEED")]
 pub const STATUS_LAST_RESEED_MASK: u32 = 0b111 << STATUS_LAST_RESEED_SHIFT;
@@ -357,18 +357,18 @@ pub const STATUS_LAST_RESEED_SHIFT: u32 = 16;
 pub const STATUS_LAST_RESEED_UNSEEDED: u32 = 0b111;
 
 /// `FEATURES` bit 3, `MISSION_MODE_RESET_STATE` in \[trm\]: the block leaves reset in mission mode
-/// (1) rather than test mode (0) \[netbsd\]. See [`STATUS_MISSION_MODE`] for the mode it is in now.
+/// (1) rather than test mode (0) \[trm\], as \[netbsd\] agrees. See [`STATUS_MISSION_MODE`] for the mode it is in now.
 #[doc(alias = "MM_RESET_STATE")]
 #[doc(alias = "MISSION_MODE_RESET_STATE")]
 #[doc(alias = "JH7110_TRNG_FEATURES_MM_RESET_STATE")]
 pub const FEATURES_MISSION_MODE_RESET_STATE: u32 = 1 << 3;
-/// `FEATURES` bit 2: the block was built with its ring-oscillator entropy source present (1)
-/// \[netbsd\].
+/// `FEATURES` bit 2, `RAND_SEED_AVAIL` in \[trm\]: the block was built with its ring-oscillator
+/// entropy source present (1), as \[netbsd\] agrees.
 #[doc(alias = "RAND_SEED_AVAIL")]
 #[doc(alias = "JH7110_TRNG_FEATURES_RAND_SEED_AVAIL")]
 pub const FEATURES_RANDOM_SEED_AVAILABLE: u32 = 1 << 2;
 /// `FEATURES` bits 0 and 1: the widest answer the block was built to give, 128 bits (0) or 256
-/// bits ([`FEATURES_WIDEST_OUTPUT_256_BIT`]) \[netbsd\]. A block built for 128 bits
+/// bits ([`FEATURES_WIDEST_OUTPUT_256_BIT`]), `MAX_RAND_LENGTH` in \[trm\], as \[netbsd\] agrees. A block built for 128 bits
 /// cannot give the 32 bytes a [`GenerationOutcome::Ready`] carries, whatever a driver writes to
 /// [`registers::MODE_REGISTER`].
 #[doc(alias = "MAX_RAND_LENGTH")]
@@ -377,25 +377,24 @@ pub const FEATURES_WIDEST_OUTPUT_MASK: u32 = 0b11;
 /// The [`FEATURES_WIDEST_OUTPUT_MASK`] value for a block built to give 256 bits.
 pub const FEATURES_WIDEST_OUTPUT_256_BIT: u32 = 0b01;
 
-/// `BCONF` bit 5: the block was built with the automatic-reseed loopback present (1) \[netbsd\].
+/// `BUILD_CONFIG` bit 5, `AUTO_RESEED_LOOPBACK` in \[trm\]: the block was built with the
+/// automatic-reseed loopback present (1), as \[netbsd\] (which calls the register `BCONF`) agrees.
 #[doc(alias = "AUTO_RESEED_LOOPBACK")]
 #[doc(alias = "JH7110_TRNG_BCONF_AUTO_RESEED_LOOPBACK")]
 pub const BUILD_CONFIGURATION_AUTOMATIC_RESEED_LOOPBACK: u32 = 1 << 5;
-/// `BCONF` bit 4: the block leaves reset in mission mode (1) rather than test mode (0)
-/// \[netbsd\].
+/// `BUILD_CONFIG` bit 4, `MODE_AFTER_RST` in \[trm\]: the block leaves reset in mission mode (1)
+/// rather than test mode (0), as \[netbsd\] agrees.
 #[doc(alias = "MODE_AFTER_RST")]
 #[doc(alias = "JH7110_TRNG_BCONF_MODE_AFTER_RST")]
 pub const BUILD_CONFIGURATION_MISSION_MODE_AFTER_RESET: u32 = 1 << 4;
-/// `BCONF` bit 3, `PRNG_LEN_AFTER_RST`: the output width the block leaves reset with \[trm\],
-/// which is why a bring-up writes [`MODE_256_BIT_OUTPUT`] rather than assuming it. Which value
-/// means 256 bits is not stated in any source cited here (\[netbsd\]'s description of this bit
-/// reads "not present" and "present"), so a bench dump settles it against [`STATUS_256_BIT_OUTPUT`]
-/// read before the mode write.
+/// `BUILD_CONFIG` bit 3, `PRNG_LEN_AFTER_RST`: the output width the block leaves reset with, 128
+/// bits (0) or 256 bits (1) \[trm\]. A bring-up writes [`MODE_256_BIT_OUTPUT`] rather than
+/// assuming it.
 #[doc(alias = "PRNG_LEN_AFTER_RST")]
 #[doc(alias = "JH7110_TRNG_BCONF_PRNG_LEN_AFTER_RST")]
 pub const BUILD_CONFIGURATION_OUTPUT_WIDTH_AFTER_RESET: u32 = 1 << 3;
-/// `BCONF` bit 2: the widest answer the block was built to give, 128 bits (0) or 256 bits (1)
-/// \[netbsd\].
+/// `BUILD_CONFIG` bit 2, `MAX_PRNG_LEN` in \[trm\]: the widest answer the block was built to give,
+/// 128 bits (0) or 256 bits (1), as \[netbsd\] agrees.
 #[doc(alias = "MAX_PRNG_LEN")]
 #[doc(alias = "JH7110_TRNG_BCONF_MAX_PRNG_LEN")]
 pub const BUILD_CONFIGURATION_WIDEST_OUTPUT_256_BIT: u32 = 1 << 2;
@@ -545,7 +544,7 @@ pub enum GenerationOutcome {
     /// A generation completed cleanly. The 32 bytes are `RAND0..RAND7`, little-endian, word 0
     /// first: see [`output_bytes`].
     Ready([u8; 32]),
-    /// `ISTAT.LFSR_LOCKUP` was set: an SEU, per \[driver\]'s own comment. The caller should issue
+    /// `ISTAT.LFSR_LOCKUP` was set: the hardware reported a fault \[trm\]. The caller should issue
     /// [`CONTROL_COMMAND_RESEED`] and retry, bounded: ask again a few times, then tell the truth.
     Lockup,
     /// `RAND_RDY` was clear, or `STAT` reported a generation ([`STATUS_GENERATING`]) or a reseed
@@ -1507,9 +1506,9 @@ mod tests {
         }
     }
 
-    /// **Every register offset is the one \[trm\]'s memory map gives.** The offsets were once
-    /// cited to another driver's definitions; this pins each one to the manual's summary table, row
-    /// by row, so a later edit cannot move one away from it unnoticed.
+    /// **Every register offset is the one \[trm\]'s memory map gives**, pinned row by row to the
+    /// manual's summary table so a later edit cannot move one away from it unnoticed. The `RAND`
+    /// and `SEED` rows past the first are covered by the stride test above.
     #[test]
     fn every_register_offset_is_the_manuals() {
         use registers::*;
