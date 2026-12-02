@@ -3,7 +3,7 @@
 One section per release, newest first: what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## Unreleased
+## 0.3.0-pre.3
 
 - A `sequence` module runs the bring-up and generation sequences over a `RegisterAccess` trait
   the caller implements with 32-bit reads and writes at `u32` offsets. `bring_up`, `reseed` and

@@ -1,6 +1,6 @@
 [package]
 name = "jh7110_entropy"
-version = "0.3.0-pre.2"
+version = "0.3.0-pre.3"
 edition = "2024"
 # The source needs 1.85 for edition 2024, builds and tests there, and the msrv job proves it on
 # every change. Raising this is a breaking change, so it stays at the oldest toolchain that works.
