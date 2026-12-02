@@ -1,15 +1,19 @@
 //! The bring-up and generation sequences, over register access the caller supplies.
 //!
 //! [`bring_up`], [`reseed`] and [`generate`] write the commands and poll the status registers in
-//! the order the crate's README gives. Each one keeps two rules as code, the rules \[driver\] keeps
-//! in `starfive_trng_wait_idle`, `starfive_trng_cmd`, `starfive_trng_init` and `starfive_trng_read`:
+//! the order the crate's README gives. Each one keeps two rules as code, built on the `STAT` and
+//! `ISTAT` bits \[trm\] defines. Both rules are the crate's own choices: the manual states neither,
+//! and neither BSD driver keeps them.
 //!
 //! - **No command while one is in flight.** Before it writes a command, each function polls
 //!   `STAT` until neither [`STATUS_GENERATING`] nor [`STATUS_RESEEDING`] is set, and gives up with
-//!   [`SequenceError::Busy`], writing nothing, if the poll bound runs out first.
+//!   [`SequenceError::Busy`], writing nothing, if the poll bound runs out first. \[trm\] gives
+//!   those two bits as the generation and reseed in progress.
 //! - **`RAND_RDY` is acknowledged after the words.** [`generate`] reads the eight `RAND` words
 //!   first and only then writes [`INTERRUPT_STATUS_RANDOM_NUMBER_READY`] back, because the bit is
-//!   write-1-to-clear and a latched one would answer the next request on its first poll.
+//!   write-1-to-clear. \[netbsd\] and \[openbsd\] acknowledge first and then read; this crate
+//!   reads first, so the bit stays set until the words it announced have been taken. [`generate`] also
+//!   clears the bit before it writes the command, so a latched one cannot answer a new request.
 //!
 //! The caller passes a poll bound to each function: how many polls of `STAT` (and `ISTAT`) one
 //! wait may take before it gives up. The crate sets no bound and no interval; the README's
@@ -91,7 +95,8 @@ impl core::fmt::Display for SequenceError {
 
 impl core::error::Error for SequenceError {}
 
-/// Poll `STAT` until no command is in flight: \[driver\]'s `starfive_trng_wait_idle`.
+/// Poll `STAT` until no command is in flight: neither `RAND_GENERATING` nor `RAND_RESEEDING` is
+/// set (\[trm\]).
 fn wait_until_idle(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), SequenceError> {
     for _ in 0..poll_bound {
         let status = device.read(registers::STATUS_REGISTER);
@@ -105,8 +110,12 @@ fn wait_until_idle(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<
 /// Bring the block up for polling: wait until no command is in flight, write
 /// [`MODE_256_BIT_OUTPUT`], clear every documented bit of `ISTAT`, then [`reseed`].
 ///
-/// \[driver\]'s `starfive_trng_init` does the same, with the interrupt enables a polling driver
-/// leaves alone. The clocks and the reset come first, and are the caller's.
+/// \[netbsd\]'s `jh7110_trng_init` takes the same three steps (it clears `ISTAT` before writing
+/// `MODE`; the two writes touch different registers, so the order between them does not matter),
+/// and also writes the interrupt enables. \[openbsd\]'s `stfrng_attach` clears `ISTAT` and
+/// reseeds, but writes its 256-bit setting to offset `0x0c`, which \[trm\] gives as `SMODE`, so
+/// it never writes `MODE`. This crate leaves the interrupt enables alone, as a polling driver
+/// does. The clocks and the reset come first, and are the caller's.
 ///
 /// # Errors
 ///
@@ -170,8 +179,9 @@ const RANDOM_NUMBER_REGISTERS: [u32; 8] = [
 /// It waits until no command is in flight, clears a `RAND_RDY` left from before, writes
 /// [`CONTROL_COMMAND_GENERATE`], and polls `STAT` and `ISTAT` through [`generation_outcome`]
 /// while the answer is `NotReady`. On `Ready` it reads the eight `RAND` words and only then
-/// acknowledges `RAND_RDY`. On `Lockup` it acknowledges the lockup bit, as \[driver\]'s interrupt
-/// handler does, so the reseed that comes next can clear the fault.
+/// acknowledges `RAND_RDY`. On `Lockup` it acknowledges the lockup bit, which \[trm\] marks
+/// write-1-to-clear (\[netbsd\]'s interrupt handler writes back every bit it saw), so the reseed
+/// that comes next can clear the fault.
 ///
 /// A caller that retries reseeds after [`SequenceError::Lockup`] or [`SequenceError::Unseeded`],
 /// and bounds the retries; `examples/polling_driver.rs` does.
