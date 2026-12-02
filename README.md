@@ -144,10 +144,11 @@ usual way to get one) and a git checkout. From the crate root:
 
 ## The two device trees
 
-Mainline Linux names the block `starfive,jh7110-trng`. The vendor U-Boot's control tree, which a
+The device tree binding names the block `starfive,jh7110-trng`, the string the OpenBSD and NetBSD
+drivers match. The vendor U-Boot's control tree, which a
 VisionFive 2 boots with, names the same block `starfive,trng`, at the same window (`0x1600_C000`,
 `0x4000` bytes) and interrupt (30), and marks it `status = "disabled"` because U-Boot has no driver
-for it. `COMPATIBLES` lists both, mainline's first. Walk your tree for a node carrying one, read
+for it. `COMPATIBLES` lists both, the binding's first. Walk your tree for a node carrying one, read
 its `reg`, decode `interrupts` with `interrupt_line` and `status` with `is_status_okay`, and keep
 what your driver needs, with the two clocks and the reset the node also names. A disabled node is the first suspect when the window reads all zeros. The crate has no helper that
 walks a tree for you; it decodes the properties and you do the walking with your own parser.
@@ -260,7 +261,7 @@ Not established:
 
 - The TRNG needs its clocks ungated and its reset released first. This crate does not do that;
   your platform must do it, in the driver or in firmware, before the first generation.
-- The two compatible strings come from the mainline binding's example and the vendor U-Boot tree,
+- The two compatible strings come from the device tree binding's example and the vendor U-Boot tree,
   not from dumps of a board's device tree. No test here walks a real tree.
 - No fuzz target. The only functions that read bytes a caller hands in are the two device-tree
   decoders: `interrupt_line` reads at most the first four bytes of a slice, and `is_status_okay`
@@ -276,5 +277,5 @@ Not established:
 
 MIT OR Apache-2.0, at your option: see `LICENSE-MIT` and `LICENSE-APACHE`.
 
-What the crate takes from Linux, NetBSD, the vendor trees and the JH7110 manual, and why it owes
-them no notice, is in [docs/the-crate-carries-facts-not-source-text.md](docs/the-crate-carries-facts-not-source-text.md).
+Where the crate's facts come from (the JH7110 manual, with the NetBSD and OpenBSD drivers as
+cross-checks), and why it owes no source a notice, is in [docs/the-crate-carries-facts-not-source-text.md](docs/the-crate-carries-facts-not-source-text.md).

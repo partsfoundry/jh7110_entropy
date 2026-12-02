@@ -15,19 +15,24 @@
 //!
 //! The bracketed labels in the documentation below name these:
 //!
-//! - \[binding\]: Linux's `starfive,jh7110-trng.yaml`, mainline as of 2026-08-24: the compatible
-//!   string, the `reg` window, two clocks, one reset and one interrupt.
-//! - \[driver\]: Linux's `drivers/char/hw_random/jh7110-trng.c`, mainline as of 2026-08-24. The
-//!   register offsets and bit positions are transcribed from its `#define`s.
 //! - \[trm\]: the *JH7110 Technical Reference Manual*, Preliminary V2 (2023-04-24), "TRNG > Control
-//!   Registers". It settles that `ISTAT` is write-1-to-clear and that zero disables `AUTO_RQSTS`
-//!   and `AUTO_AGE`, and names two `ISTAT` bits no Linux driver defines.
-//! - \[netbsd\]: NetBSD's `sys/arch/riscv/starfive/jh7110_trng.c`, revision 1.2: the only driver
-//!   that polls, and the source of the interrupt bit positions mainline omits.
+//!   Registers": the register map and every field this crate names. Each register offset and bit
+//!   position here is the manual's. It also settles that `ISTAT` is write-1-to-clear, that zero
+//!   disables `AUTO_RQSTS` and `AUTO_AGE`, and what each `STAT` field means.
+//! - \[netbsd\]: NetBSD's `sys/arch/riscv/starfive/jh7110_trng.c`, revision 1.2 (BSD-2-Clause):
+//!   agrees with \[trm\] on every offset and bit it defines, and is the bring-up and the gate on
+//!   `STAT.SEEDED` this crate follows.
+//! - \[openbsd\]: OpenBSD's `sys/arch/riscv64/dev/stfrng.c`, revision 1.1 (ISC): a polling driver,
+//!   used as a cross-check. It reseeds on `ISTAT.LFSR_LOCKUP` as this crate does. Its `RNG_MODE`
+//!   is defined at `0x0c`, which \[trm\] and \[netbsd\] both call `SMODE`; this crate keeps the
+//!   manual's `MODE` at `0x08`.
+//! - \[binding\]: the device tree binding `starfive,jh7110-trng.yaml` (GPL-2.0-only OR
+//!   BSD-2-Clause): the compatible string, the `reg` window, two clocks, one reset and one
+//!   interrupt. \[netbsd\] and \[openbsd\] match the same compatible string.
 
 //! # The two device trees
 //!
-//! Mainline Linux describes the block as `compatible = "starfive,jh7110-trng"` ([`COMPATIBLE_MAINLINE`]).
+//! The upstream device tree binding describes the block as `compatible = "starfive,jh7110-trng"` ([`COMPATIBLE_MAINLINE`]).
 //! The vendor U-Boot's control tree, which a `VisionFive 2` boots with, spells the same block
 //! `"starfive,trng"` ([`COMPATIBLE_VENDOR`]) at the same window (`0x1600_C000`, `0x4000` bytes)
 //! with the same interrupt (30), and marks it `status = "disabled"` because U-Boot has no driver
@@ -76,8 +81,8 @@
 //! assert!(matches!(generation_outcome(busy, ready, random_numbers), GenerationOutcome::NotReady));
 //! ```
 
-/// Register byte offsets from the device's base, transcribed from `jh7110-trng.c`'s `#define`s
-/// (\[driver\]). `RAND0..RAND7` (here `RANDOM_NUMBER_0_REGISTER..RANDOM_NUMBER_7_REGISTER`) are the eight 32-bit words a completed generation leaves behind;
+/// Register byte offsets from the device's base, from \[trm\]'s register memory map (\[netbsd\]
+/// agrees on each one it defines). `RAND0..RAND7` (here `RANDOM_NUMBER_0_REGISTER..RANDOM_NUMBER_7_REGISTER`) are the eight 32-bit words a completed generation leaves behind;
 /// [`output_bytes`] is the order they combine in.
 pub mod registers {
     /// Command register: write [`super::CONTROL_COMMAND_GENERATE`] or [`super::CONTROL_COMMAND_RESEED`].
@@ -94,15 +99,16 @@ pub mod registers {
     /// **A driver that never writes this register does not get 32 usable bytes.** The width after
     /// reset is a build-time parameter (\[trm\]'s `FEATURES.MAX_RAND_LENGTH` and
     /// `BUILD_CONFIG.PRNG_LEN_AFTER_RST`), and in 128-bit mode only `RAND0..RAND3` carry the
-    /// answer, which is why \[driver\] clamps its read to four words without `R256`.
-    /// `STAT.R256` ([`super::STATUS_256_BIT_OUTPUT`]) reports the current width, and all three cited drivers
-    /// write `MODE` during bring-up.
+    /// answer (\[trm\]: `R256` clear means a 128-bit maximum).
+    /// `STAT.R256` ([`super::STATUS_256_BIT_OUTPUT`]) reports the current width, and \[netbsd\]
+    /// writes `MODE.R256` during bring-up.
     #[doc(alias = "MODE")]
     pub const MODE_REGISTER: u32 = 0x08;
-    /// Status-mode register: `MISSION_MODE`, `NONCE_MODE` and `MAX_REJECTS` per \[trm\]. None of
-    /// the three drivers cited here writes a value of its own into it (mainline leaves it alone
-    /// entirely and the vendor driver writes back what it read), so this crate names the offset
-    /// and [`super::STATUS_MODE_MISSION_MODE`] without proposing a write.
+    /// Status-mode register: `MISSION_MODE`, `NONCE_MODE` and `MAX_REJECTS` per \[trm\].
+    /// \[netbsd\] never writes it, so this crate names the offset and
+    /// [`super::STATUS_MODE_MISSION_MODE`] without proposing a write. (\[openbsd\] writes its
+    /// `RNG_MODE_R256`, bit 3, at this offset; \[trm\] places `R256` in `MODE` at `0x08`, and bit 3
+    /// of `SMODE` is not a field.)
     #[doc(alias = "SMODE")]
     pub const STATUS_MODE_REGISTER: u32 = 0x0C;
     /// Interrupt enable: the four `super::INTERRUPT_ENABLE_*` contribution bits plus [`super::INTERRUPT_ENABLE_GLOBAL`].
@@ -112,7 +118,7 @@ pub mod registers {
     #[doc(alias = "IE")]
     pub const INTERRUPT_ENABLE_REGISTER: u32 = 0x10;
     /// Interrupt status, and **\[trm\]'s register map marks it `R/W1C`**: a bit is acknowledged by
-    /// writing a one to it, as \[driver\] and \[netbsd\] both do. A driver that only ever reads
+    /// writing a one to it, as \[netbsd\] and \[openbsd\] both do. A driver that only ever reads
     /// this register sees `RAND_RDY` stay set forever after the first generation.
     #[doc(alias = "JH7110_TRNG_ISTATUS")]
     #[doc(alias = "ISTAT")]
@@ -183,13 +189,13 @@ pub mod registers {
     pub const SEED_7_REGISTER: u32 = 0x5C;
     /// Auto-reseed request-count threshold, and **zero is what disables it**: per \[trm\], a
     /// `RQSTS` field of 0 turns the `AUTO_RQSTS` alarm off, and any other value is what the
-    /// block's internal countdown starts from. \[driver\] writes its `autoreq` module parameter
-    /// here during init, which defaults to 0, so upstream's default bring-up disables the alarm
-    /// rather than leaving whatever the reset value is in place.
+    /// block's internal countdown starts from. Neither \[netbsd\] nor \[openbsd\] writes it, and
+    /// this crate's bring-up does not either; a driver that wants the alarm off whatever the
+    /// firmware left writes 0 here.
     #[doc(alias = "AUTO_RQSTS")]
     pub const AUTOMATIC_RESEED_REQUESTS_REGISTER: u32 = 0x60;
     /// Auto-reseed age (time) threshold. Same shape as [`AUTOMATIC_RESEED_REQUESTS_REGISTER`]: 0 disables the `AUTO_AGE`
-    /// alarm, and \[driver\] writes 0 there at init via its `autoage` parameter.
+    /// alarm (\[trm\]).
     #[doc(alias = "AUTO_AGE")]
     pub const AUTOMATIC_RESEED_AGE_REGISTER: u32 = 0x64;
     /// Read-only fields describing how the block was configured when built \[trm\] (the register
@@ -202,29 +208,25 @@ pub mod registers {
     pub const BUILD_CONFIGURATION_REGISTER: u32 = 0x68;
 }
 
-/// `CTRL`: execute a no-operation (NOP) command (`EXEC_NOP` in the vendor driver). \[trm\] lists it as one of the command
-/// encodings; the vendor driver issues it once between programming the mode registers and asking
-/// for a reseed. Named for completeness rather than used, since \[driver\] and \[netbsd\] both
-/// skip it.
+/// `CTRL`: execute a no-operation (NOP) command, which \[trm\] lists as `CMD` value 0. Named for
+/// completeness rather than used, since \[netbsd\] and \[openbsd\] both skip it.
 #[doc(alias = "JH7110_TRNG_CTRL_NOP")]
-#[doc(alias = "CTRL_EXEC_NOP")]
 pub const CONTROL_COMMAND_NONE: u32 = 0x0;
-/// `CTRL`: ask the device for a fresh random number (`GENE_RANDNUM` in the vendor driver),
-/// 256-bit or 128-bit according to [`MODE_256_BIT_OUTPUT`].
+/// `CTRL`: ask the device for a fresh random number (\[trm\]'s `CMD` value 1), 256-bit or 128-bit
+/// according to [`MODE_256_BIT_OUTPUT`].
 #[doc(alias = "JH7110_TRNG_CTRL_RANDOMIZE")]
-#[doc(alias = "CTRL_GENE_RANDNUM")]
+#[doc(alias = "RNG_CTRL_RANDOMIZE")]
 pub const CONTROL_COMMAND_GENERATE: u32 = 0x1;
-/// `CTRL`: force a reseed from the ring oscillator (`EXEC_RANDRESEED` in the vendor driver). The
-/// driver issues this once at init and again on every [`GenerationOutcome::Lockup`].
+/// `CTRL`: force a reseed from the ring oscillator (\[trm\]'s `CMD` value 2). A driver issues this
+/// once at init and again on every [`GenerationOutcome::Lockup`], as \[openbsd\] does.
 #[doc(alias = "JH7110_TRNG_CTRL_RANDOM_RESEED")]
-#[doc(alias = "CTRL_EXEC_RANDRESEED")]
+#[doc(alias = "RNG_CTRL_RESEED")]
 pub const CONTROL_COMMAND_RESEED: u32 = 0x2;
 /// `CTRL`: reseed from the host-written `SEED0..SEED7` words instead of from the ring oscillator
-/// \[trm\] (`EXEC_NONCE_RESEED` in the vendor driver). **Named so it is visibly not used**: a
+/// (\[trm\]'s `CMD` value 3). **Named so it is visibly not used**: a
 /// nonce reseed makes the output a function of bytes the host chose, which is the opposite of what
 /// an entropy source is for, and nothing in this tree should reach for it.
 #[doc(alias = "JH7110_TRNG_CTRL_NONCE_RESEED")]
-#[doc(alias = "CTRL_EXEC_NONCE_RESEED")]
 pub const CONTROL_COMMAND_NONCE_RESEED: u32 = 0x3;
 
 /// `MODE` bit 3: select a 256-bit `RAND0..RAND7` answer rather than a 128-bit `RAND0..RAND3` one.
@@ -238,8 +240,8 @@ pub const MODE_256_BIT_OUTPUT: u32 = 1 << 3;
 
 /// `SMODE` bit 8: mission mode (1) rather than test mode (0). In test mode \[trm\] lets the host
 /// see the generator's internal state, which is not a mode an entropy source should serve
-/// from. None of the three drivers cited writes this bit, so this crate names it and leaves the
-/// reset value alone; [`STATUS_MISSION_MODE`] reports which mode the block is in.
+/// from. \[netbsd\] does not write this bit, so this crate names it and leaves the reset value
+/// alone; [`STATUS_MISSION_MODE`] reports which mode the block is in.
 #[doc(alias = "MISSION_MODE")]
 pub const STATUS_MODE_MISSION_MODE: u32 = 1 << 8;
 
@@ -259,18 +261,16 @@ pub const STATUS_SEEDED: u32 = 1 << 9;
 /// `STAT` bit 27: there is an unacknowledged service request \[trm\].
 #[doc(alias = "SRVC_RQST")]
 pub const STATUS_SERVICE_REQUEST: u32 = 1 << 27;
-/// `STAT` bit 30: a generation is in flight. The driver's `wait_idle` polls this (and
-/// [`STATUS_RESEEDING`]) clear before issuing a new command, so two commands are never in flight at
+/// `STAT` bit 30: a generation is in flight (\[trm\]'s `RAND_GENERATING`). [`sequence`] polls
+/// this (and [`STATUS_RESEEDING`]) clear before issuing a new command, so two commands are never in flight at
 /// once. [`generation_outcome`] answers [`GenerationOutcome::NotReady`] while it is set, because
 /// the `RAND` words may be mid-rewrite.
 #[doc(alias = "RAND_GENERATING")]
 pub const STATUS_GENERATING: u32 = 1 << 30;
-/// `STAT` bit 31, `RAND_RESEEDING` in \[trm\] (`RAND_SEEDING` in the vendor driver): a reseed is
-/// in progress. This is not the opposite of [`STATUS_SEEDED`], which records only that the device
+/// `STAT` bit 31, `RAND_RESEEDING` in \[trm\]: a reseed is in progress. This is not the opposite of [`STATUS_SEEDED`], which records only that the device
 /// has been seeded at least once. [`generation_outcome`] answers [`GenerationOutcome::NotReady`]
 /// while it is set.
 #[doc(alias = "RAND_RESEEDING")]
-#[doc(alias = "STAT_RAND_SEEDING")]
 pub const STATUS_RESEEDING: u32 = 1 << 31;
 
 /// `IE` bit 0: include `RAND_RDY` in the interrupt the block drives.
@@ -308,8 +308,7 @@ pub const INTERRUPT_STATUS_SEED_DONE: u32 = 1 << 1;
 /// `ISTAT` bit 2: the auto-reseed **age** alarm, a reminder that `AUTO_AGE` counted down to zero
 /// and the seed is stale \[trm\], \[netbsd\].
 ///
-/// Mainline's `jh7110-trng.c` does not define it, and a bit with no name leaves a status word
-/// undecodable. [`generation_outcome`] does not act on it, and a bring-up that writes 0 to
+/// Named because a bit with no name leaves a status word undecodable. [`generation_outcome`] does not act on it, and a bring-up that writes 0 to
 /// [`registers::AUTOMATIC_RESEED_AGE_REGISTER`] never raises it.
 #[doc(alias = "AGE_ALARM")]
 #[doc(alias = "JH7110_TRNG_ISTATUS_AGE_ALARM")]
@@ -322,8 +321,8 @@ pub const INTERRUPT_STATUS_AGE_ALARM: u32 = 1 << 2;
 #[doc(alias = "JH7110_TRNG_ISTATUS_RQST_LOCKUP")]
 pub const INTERRUPT_STATUS_REQUEST_ALARM: u32 = 1 << 3;
 /// `ISTAT` bit 4: the hardware's own fault signal, an SEU (single-event upset) in the LFSR-based
-/// post-processing stage. The Linux driver treats this as "reseed and try again", never as "trust
-/// the `RAND` registers anyway"; [`generation_outcome`] gives it priority over `RAND_RDY` in the same
+/// post-processing stage. \[openbsd\] treats this as "reseed and try again", never as "trust the
+/// `RAND` registers anyway"; [`generation_outcome`] gives it priority over `RAND_RDY` in the same
 /// snapshot for the same reason (a register file that says both "ready" and "faulted" at once
 /// must not be read as an answer). This is the one hardware self-check the datasheet documents. It
 /// is not a statistical health test over the bitstream, which the datasheet does not claim either.
@@ -411,15 +410,14 @@ pub const COMPATIBLE_MAINLINE: &[u8] = b"starfive,jh7110-trng";
 /// uses.
 ///
 /// Same window (`0x1600_C000`), interrupt and clocks, a different string: a stale fork, not
-/// different silicon. Accepting it claims the [`registers`] layout, and `StarFive`'s own Linux driver
-/// for the block (`drivers/char/hw_random/starfive-trng.c` in `starfive-tech/linux` at
-/// `202b558ae34c`) defines byte-for-byte the same offsets and bits as mainline's. The node is in
+/// different silicon. Accepting it claims the [`registers`] layout, which is \[trm\]'s for the one
+/// TRNG the JH7110 has. The node is in
 /// `arch/riscv/dts/jh7110.dtsi` of `starfive-tech/u-boot` at `bfbdce9b86a2`. Its unit address is
 /// written with an upper-case `C`, its `reg` uses two address cells and two size cells for the
 /// same base and size, its `interrupts` names line 30, and its `status` is `disabled`.
 pub const COMPATIBLE_VENDOR: &[u8] = b"starfive,trng";
 
-/// Both spellings, in the order a caller should try them: mainline's first. A tree that carries
+/// Both spellings, in the order a caller should try them: the binding's first. A tree that carries
 /// the standardized binding is describing itself in that language, and that is the one to
 /// believe.
 pub const COMPATIBLES: [&[u8]; 2] = [COMPATIBLE_MAINLINE, COMPATIBLE_VENDOR];
@@ -1163,9 +1161,9 @@ mod tests {
         assert_eq!(interrupt_line(&[]), None);
     }
 
-    /// Mainline's spelling is tried first, and the two spellings are the two trees' own.
+    /// The binding's spelling is tried first, and the two spellings are the two trees' own.
     #[test]
-    fn both_trees_spellings_in_mainline_first_order() {
+    fn both_trees_spellings_in_binding_first_order() {
         assert_eq!(
             COMPATIBLES,
             [&b"starfive,jh7110-trng"[..], &b"starfive,trng"[..]]
@@ -1506,6 +1504,31 @@ mod tests {
         for (i, (&seed, &random_number)) in seeds.iter().zip(&random_numbers).enumerate() {
             assert_eq!(seed, 0x40 + 4 * i as u32);
             assert_eq!(random_number, 0x20 + 4 * i as u32);
+        }
+    }
+
+    /// **Every register offset is the one \[trm\]'s memory map gives.** The offsets were once
+    /// cited to another driver's definitions; this pins each one to the manual's summary table, row
+    /// by row, so a later edit cannot move one away from it unnoticed.
+    #[test]
+    fn every_register_offset_is_the_manuals() {
+        use registers::*;
+        let map: [(&str, u32, u32); 12] = [
+            ("CTRL", 0x00, CONTROL_REGISTER),
+            ("STAT", 0x04, STATUS_REGISTER),
+            ("MODE", 0x08, MODE_REGISTER),
+            ("SMODE", 0x0C, STATUS_MODE_REGISTER),
+            ("IE", 0x10, INTERRUPT_ENABLE_REGISTER),
+            ("ISTAT", 0x14, INTERRUPT_STATUS_REGISTER),
+            ("FEATURES", 0x1C, FEATURES_REGISTER),
+            ("RAND0", 0x20, RANDOM_NUMBER_0_REGISTER),
+            ("SEED0", 0x40, SEED_0_REGISTER),
+            ("AUTO_RQSTS", 0x60, AUTOMATIC_RESEED_REQUESTS_REGISTER),
+            ("AUTO_AGE", 0x64, AUTOMATIC_RESEED_AGE_REGISTER),
+            ("BUILD_CONFIG", 0x68, BUILD_CONFIGURATION_REGISTER),
+        ];
+        for (name, manual, constant) in map {
+            assert_eq!(constant, manual, "{name}");
         }
     }
 
