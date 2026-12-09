@@ -3,7 +3,7 @@
 One section per release, newest first: what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## Unreleased
+## 0.3.0-pre.4
 
 - The register offsets and bits cite the JH7110 Technical Reference Manual's register map, with
   NetBSD's `jh7110_trng.c` and OpenBSD's `stfrng.c` as cross-checks, in place of the Linux driver
