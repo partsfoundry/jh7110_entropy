@@ -7,10 +7,12 @@ from a core that reported a lockup are served as clean.
 Expected to fail: the harness's `assert!(matches!(generation_outcome(..), GenerationOutcome::Lockup))`: with both bits set (and
 the core seeded) `generation_outcome` returns `Ready`.
 
+Region: 1 src/lib.rs - sha256:0f71f7f46c7f41a0d06b641bcac0c26774a3ec6cf068632461526db416251c09
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -615,5 +615,5 @@
+@@ -611,5 +611,5 @@
      let status = status.bits();
      let interrupt_status = interrupt_status.bits();
 -    if interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0 {

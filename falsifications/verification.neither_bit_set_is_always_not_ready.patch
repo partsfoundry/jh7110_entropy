@@ -7,10 +7,12 @@ that has finished seeding but has produced nothing yet is read as `Ready` and yi
 Expected to fail: the harness's `assert!(matches!(generation_outcome(..), GenerationOutcome::NotReady))`: `SEED_DONE` alone now
 produces `Ready`.
 
+Region: 1 src/lib.rs - sha256:7a49b5f241f5b7c5934ca796c7a2d18ec43be915b16455ee53f3c619c63c4954
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -455,5 +455,5 @@ pub fn generation_outcome(
+@@ -619,5 +619,5 @@
      } else if status & STATUS_256_BIT_OUTPUT == 0 {
          GenerationOutcome::WrongOutputWidth
 -    } else if interrupt_status & INTERRUPT_STATUS_RANDOM_NUMBER_READY != 0 {

@@ -8,10 +8,12 @@ nobody seeded".
 Expected to fail: the harness's `assert!(matches!(generation_outcome(..), GenerationOutcome::Unseeded))`: an unseeded core with
 `RAND_RDY` latched returns `Ready`.
 
+Region: 1 src/lib.rs - sha256:f292ce134efb61ddbd59254d24ce6ac0f518ddb86997d472ce8c48ad7e44a742
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -451,5 +451,5 @@ pub fn generation_outcome(
+@@ -615,5 +615,5 @@
      } else if status & STATUS_GENERATING != 0 || status & STATUS_RESEEDING != 0 {
          GenerationOutcome::NotReady
 -    } else if status & STATUS_SEEDED == 0 {

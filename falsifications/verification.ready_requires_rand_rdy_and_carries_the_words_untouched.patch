@@ -15,10 +15,12 @@ harness verifying. Confirmed by applying the diff against the old phrasing and w
 it stay green. The rewrite states the little-endian layout the doc comment claims,
 indexed out of the words by hand, which the implementation does not get to choose.
 
+Region: 1 src/lib.rs - sha256:ce35a7001e55c03495ecc1a4db27907ac7bd0b9a8e05572bbe506cb9890ed92d
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -470,5 +470,5 @@ pub fn output_bytes(random_numbers: [u32; 8]) -> [u8; 32] {
+@@ -645,5 +645,5 @@
      let mut out = [0u8; 32];
      for (i, word) in random_numbers.iter().enumerate() {
 -        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
