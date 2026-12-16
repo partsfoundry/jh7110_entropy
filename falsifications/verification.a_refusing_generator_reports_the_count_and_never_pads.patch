@@ -8,10 +8,12 @@ holding two then treats six stale bytes as entropy.
 Expected to fail: the harness's `assert_eq!(answer, Err(Error { bytes_served: remaining, source: () }), "the error does not carry what the pool could serve")`,
 for any request larger than what the pool holds.
 
+Region: 1 src/lib.rs Pool sha256:f9deb0ff500beb1b403d79ab084c27b281e75d5a6aeaa3fbe61ff085f3db038c
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -806,5 +806,5 @@ impl Pool {
+@@ -870,5 +870,5 @@
              if self.cursor == self.filled {
                  self.refill(generate).map_err(|error| Error {
 -                    bytes_served: served,

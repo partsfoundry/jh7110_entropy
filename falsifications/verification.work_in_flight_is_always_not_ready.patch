@@ -7,10 +7,12 @@ says the core is being reseeded underneath it.
 Expected to fail: the harness's `assert!(matches!(generation_outcome(..), GenerationOutcome::NotReady))`:
 a seeded core in 256-bit mode with `RAND_RESEEDING` set and `RAND_RDY` latched returns `Ready`.
 
+Region: 1 src/lib.rs - sha256:21fff99b5ca720908828ce4c9814282c92cdea0a9e394c838d1de3b16803d341
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -449,5 +449,5 @@ pub fn generation_outcome(
+@@ -613,5 +613,5 @@
      if interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0 {
          GenerationOutcome::Lockup
 -    } else if status & STATUS_GENERATING != 0 || status & STATUS_RESEEDING != 0 {

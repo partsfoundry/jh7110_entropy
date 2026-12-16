@@ -7,10 +7,12 @@ generation is still running.
 Expected to fail: the harness's `assert!(!device.command_while_busy, ..)`: the command is written
 before any read of `STAT`.
 
+Region: 1 src/sequence.rs - sha256:82eae4d053f8f370e8c2657e0eaf77faf9aee5a09ee6cc0f26f6c00a185b36e7
+
 diff --git a/src/sequence.rs b/src/sequence.rs
 --- a/src/sequence.rs
 +++ b/src/sequence.rs
-@@ -186,5 +186,4 @@
+@@ -196,5 +196,4 @@
      poll_bound: u32,
  ) -> Result<[u8; 32], SequenceError> {
 -    wait_until_idle(device, poll_bound)?;

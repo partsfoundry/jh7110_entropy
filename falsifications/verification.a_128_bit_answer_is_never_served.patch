@@ -8,10 +8,12 @@ downstream can notice.
 Expected to fail: the harness's `assert!(!matches!(outcome, GenerationOutcome::Ready(_)))`: a
 seeded, idle core with `R256` clear and `RAND_RDY` set returns `Ready`.
 
+Region: 1 src/lib.rs - sha256:7172afb1315a58186c411b1892f3c043c2d2d5920bec02f4b4fd1d06da1e3937
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -453,6 +453,4 @@ pub fn generation_outcome(
+@@ -617,6 +617,4 @@
      } else if status & STATUS_SEEDED == 0 {
          GenerationOutcome::Unseeded
 -    } else if status & STATUS_256_BIT_OUTPUT == 0 {

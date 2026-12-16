@@ -8,10 +8,12 @@ prevent.
 Expected to fail: the harness's `assert_eq!(pool.buffer[first + j], 0, "a served byte is still in the buffer")`,
 for any request of at least one byte whose served bytes were not already zero.
 
+Region: 1 src/lib.rs Pool sha256:3dadc0e127b9af5e63e77fba871797444bfc7c32b74f31db186ceb0d8650c44f
+
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -813,5 +813,4 @@ impl Pool {
+@@ -877,5 +877,4 @@
              let from = &mut self.buffer[self.cursor..self.cursor + run];
              out[served..served + run].copy_from_slice(from);
 -            from.fill(0);
