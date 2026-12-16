@@ -1,12 +1,3 @@
-# Job budgets, one raise per line with its reason; helpers/job_budget.py refuses a bare raise.
-# The default is 20 minutes. scaffold/ ships this same file to callers, so adopting the template
-# adopts these budgets too; a caller may raise one further, with a reason, in its own copy.
-falsify 30 Kani install plus the replay of every falsification patch
-drift 30 two channels, stable and beta, each building, testing and linting
-msrv 30 installs the manifest's rust-version and builds and tests at it
-semver 30 cargo-semver-checks builds the crate against its last release
-miri 60 Miri is an order of magnitude slower than the tests it runs
-mutation-diff 30 one shard of the changed lines' cargo-mutants run, capped at 20 minutes, plus the toolchain and baseline build
-mutation 60 cargo-mutants builds one test binary per mutant, two at a time
-fuzz 30 five minutes per fuzz target plus the nightly toolchain
-publish 30 cargo publish --dry-run, then the crates.io publish itself
+# Job budgets in minutes, one raise per line with its reason; a raise without a reason is refused.
+# The budget helper carries the measured default for every job it names, and a line at or below that
+# default is refused as well, so a repository holds only the raises it has measured a need for.
