@@ -32,6 +32,8 @@ struct Simulated {
     /// Whether `STAT` shows a command in flight. A block that is slow to raise the bit is `false`.
     shows_busy: bool,
     next_ending: Ending,
+    /// The next reseed finishes with the lockup bit set.
+    reseed_locks_up: bool,
     log: Vec<Access>,
     /// Set when a command is written while another is in flight.
     command_while_busy: bool,
@@ -57,6 +59,7 @@ impl Simulated {
             command_polls: 2,
             shows_busy: true,
             next_ending: Ending::Words,
+            reseed_locks_up: false,
             log: Vec::new(),
             command_while_busy: false,
         }
@@ -126,6 +129,10 @@ impl Simulated {
         if self.pending == CONTROL_COMMAND_RESEED {
             self.words[status] |= STATUS_SEEDED;
             self.words[interrupt_status] |= INTERRUPT_STATUS_SEED_DONE;
+            if self.reseed_locks_up {
+                self.words[interrupt_status] |= LOCKUP;
+                self.reseed_locks_up = false;
+            }
         } else if self.next_ending == Ending::Lockup {
             self.words[interrupt_status] |= LOCKUP;
             self.next_ending = Ending::Words;
@@ -310,6 +317,25 @@ fn a_lockup_is_acknowledged_and_a_reseed_clears_it() {
     );
     assert_eq!(reseed(&mut device, BOUND), Ok(()));
     assert!(generate(&mut device, BOUND).is_ok());
+}
+
+#[test]
+fn a_reseed_that_finishes_locked_up_is_an_error_and_stays_latched() {
+    let mut device = Simulated::ready();
+    device.reseed_locks_up = true;
+    assert_eq!(reseed(&mut device, BOUND), Err(SequenceError::Lockup));
+    assert_ne!(
+        device.word(registers::INTERRUPT_STATUS_REGISTER) & LOCKUP,
+        0
+    );
+    assert_eq!(generate(&mut device, BOUND), Err(SequenceError::Lockup));
+}
+
+#[test]
+fn a_lockup_latched_before_a_reseed_is_not_reported_by_it() {
+    let mut device = Simulated::ready();
+    device.set_word(registers::INTERRUPT_STATUS_REGISTER, LOCKUP);
+    assert_eq!(reseed(&mut device, BOUND), Ok(()));
 }
 
 #[test]

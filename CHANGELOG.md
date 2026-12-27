@@ -3,6 +3,12 @@
 One section per release, newest first: what changed and why, so a reader of the diff has the
 sentence beside it.
 
+## Unreleased
+
+- `sequence::reseed` clears a latched `LFSR_LOCKUP` before its command and returns
+  `SequenceError::Lockup` if the bit is set when the reseed finishes; before, it returned `Ok`.
+  `bring_up` can return it too.
+
 ## 0.3.0-pre.4
 
 - The register offsets and bits cite the JH7110 Technical Reference Manual's register map, with
