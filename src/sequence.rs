@@ -149,7 +149,11 @@ pub fn reseed(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), S
     wait_until_idle(device, poll_bound)?;
     device.write(
         registers::INTERRUPT_STATUS_REGISTER,
-        INTERRUPT_STATUS_SEED_DONE | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
+        INTERRUPT_STATUS_SEED_DONE,
+    );
+    device.write(
+        registers::INTERRUPT_STATUS_REGISTER,
+        INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
     );
     device.write(registers::CONTROL_REGISTER, CONTROL_COMMAND_RESEED);
     for _ in 0..poll_bound {
