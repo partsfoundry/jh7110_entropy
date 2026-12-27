@@ -119,8 +119,9 @@ fn wait_until_idle(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<
 ///
 /// # Errors
 ///
-/// [`SequenceError::Busy`] if a command in flight outlasts `poll_bound` polls, and
-/// [`SequenceError::ReseedTimedOut`] if the reseed does.
+/// [`SequenceError::Busy`] if a command in flight outlasts `poll_bound` polls,
+/// [`SequenceError::ReseedTimedOut`] if the reseed does, and [`SequenceError::Lockup`] if the
+/// reseed finishes with the lockup bit set.
 pub fn bring_up(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), SequenceError> {
     wait_until_idle(device, poll_bound)?;
     device.write(registers::MODE_REGISTER, MODE_256_BIT_OUTPUT);
@@ -133,19 +134,22 @@ pub fn bring_up(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(),
 
 /// Ask for a reseed and wait until it is done, then acknowledge `SEED_DONE`.
 ///
-/// It waits until no command is in flight, clears a `SEED_DONE` left from before, writes
-/// [`CONTROL_COMMAND_RESEED`], and polls until `STAT` shows no reseed and `ISTAT` shows
-/// [`INTERRUPT_STATUS_SEED_DONE`].
+/// It waits until no command is in flight, clears a `SEED_DONE` and an `LFSR_LOCKUP` left from
+/// before, writes [`CONTROL_COMMAND_RESEED`], and polls until `STAT` shows no reseed and `ISTAT`
+/// shows [`INTERRUPT_STATUS_SEED_DONE`]. It clears the lockup bit itself because whether a reseed
+/// clears it has not been observed on a board. A lockup bit set in the finishing read is therefore
+/// a new one, and is left latched.
 ///
 /// # Errors
 ///
-/// [`SequenceError::Busy`] if a command in flight outlasts `poll_bound` polls, writing nothing,
-/// and [`SequenceError::ReseedTimedOut`] if the reseed does.
+/// [`SequenceError::Busy`] if a command in flight outlasts `poll_bound` polls, writing nothing;
+/// [`SequenceError::ReseedTimedOut`] if the reseed does; and [`SequenceError::Lockup`] if the
+/// reseed finishes with the lockup bit set.
 pub fn reseed(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), SequenceError> {
     wait_until_idle(device, poll_bound)?;
     device.write(
         registers::INTERRUPT_STATUS_REGISTER,
-        INTERRUPT_STATUS_SEED_DONE,
+        INTERRUPT_STATUS_SEED_DONE | INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
     );
     device.write(registers::CONTROL_REGISTER, CONTROL_COMMAND_RESEED);
     for _ in 0..poll_bound {
@@ -156,6 +160,9 @@ pub fn reseed(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), S
                 registers::INTERRUPT_STATUS_REGISTER,
                 INTERRUPT_STATUS_SEED_DONE,
             );
+            if interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0 {
+                return Err(SequenceError::Lockup);
+            }
             return Ok(());
         }
     }
@@ -180,8 +187,8 @@ const RANDOM_NUMBER_REGISTERS: [u32; 8] = [
 /// [`CONTROL_COMMAND_GENERATE`], and polls `STAT` and `ISTAT` through [`generation_outcome`]
 /// while the answer is `NotReady`. On `Ready` it reads the eight `RAND` words and only then
 /// acknowledges `RAND_RDY`. On `Lockup` it acknowledges the lockup bit, which \[trm\] marks
-/// write-1-to-clear (\[netbsd\]'s interrupt handler writes back every bit it saw), so the reseed
-/// that comes next can clear the fault.
+/// write-1-to-clear (\[netbsd\]'s interrupt handler writes back every bit it saw). The caller
+/// reseeds next, and [`reseed`] reports a lockup that comes back.
 ///
 /// A caller that retries reseeds after [`SequenceError::Lockup`] or [`SequenceError::Unseeded`],
 /// and bounds the retries; `examples/polling_driver.rs` does.
