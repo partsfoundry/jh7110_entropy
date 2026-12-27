@@ -260,7 +260,8 @@ Not established:
 ## BUGS
 
 - Whether a reseed clears `LFSR_LOCKUP` is not known: the bit never set on the one board measured,
-  in 1,048,576 generations. `sequence` does not depend on it. `reseed` writes the bit clear itself
+  in 1,048,576 generations. One attempt to force it with a nonce reseed did not set it, and no nonce
+  reseed reported `SEED_DONE`, so that path was not shown to run. `sequence` does not depend on it. `reseed` writes the bit clear itself
   and fails if it is set again when the reseed finishes. A driver with its own sequence must do the
   same.
 - The TRNG needs its clocks ungated and its reset released first. This crate does not do that;
