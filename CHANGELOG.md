@@ -3,7 +3,7 @@
 One section per release, newest first: what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## Unreleased
+## 0.3.0-pre.5
 
 - `sequence::reseed` clears a latched `LFSR_LOCKUP` before its command and returns
   `SequenceError::Lockup` if the bit is set when the reseed finishes; before, it returned `Ok`.
