@@ -3,7 +3,7 @@
 One section per release, newest first: what changed and why, so a reader of the diff has the
 sentence beside it.
 
-## Unreleased
+## 0.3.0-pre.6
 
 - Breaking: three public names change before the first release (2026-12-31 UTC).
   `sequence::SequenceError` is `sequence::Error`, because it is the module's only error type.
