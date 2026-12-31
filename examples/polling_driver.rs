@@ -15,7 +15,7 @@
 //!    bounded.
 //! 3. A `Pool` serves the bytes of each generation once, and asks for the next when it runs dry.
 
-use jh7110_entropy::sequence::{self, RegisterAccess, SequenceError};
+use jh7110_entropy::sequence::{self, Error, RegisterAccess};
 use jh7110_entropy::{
     CONTROL_COMMAND_GENERATE, CONTROL_COMMAND_RESEED, INTERRUPT_STATUS_RANDOM_NUMBER_READY,
     INTERRUPT_STATUS_SEED_DONE, MODE_256_BIT_OUTPUT, Pool, STATUS_256_BIT_OUTPUT,
@@ -119,16 +119,16 @@ impl RegisterAccess for SimulatedGenerator {
 
 /// Step 2: one generation, after a reseed when the last one locked up or found the core
 /// unseeded, bounded. The error says why the generator gave up; the pool hands it back unchanged.
-fn generate(device: &mut SimulatedGenerator) -> Result<[u8; 32], SequenceError> {
-    let mut last = SequenceError::GenerationTimedOut;
+fn generate(device: &mut SimulatedGenerator) -> Result<[u8; 32], Error> {
+    let mut last = Error::GenerationTimedOut;
     for _ in 0..RETRY_BOUND {
         match sequence::generate(device, POLL_BOUND) {
-            Err(error @ (SequenceError::Lockup | SequenceError::Unseeded)) => {
+            Err(error @ (Error::Lockup | Error::Unseeded)) => {
                 last = error;
                 sequence::reseed(device, POLL_BOUND)?;
             }
             // Polling again cannot change the width; bring-up writes it.
-            Err(error @ SequenceError::WrongOutputWidth) => {
+            Err(error @ Error::WrongOutputWidth) => {
                 last = error;
                 sequence::bring_up(device, POLL_BOUND)?;
             }

@@ -3,6 +3,12 @@
 One section per release, newest first: what changed and why, so a reader of the diff has the
 sentence beside it.
 
+## Unreleased
+
+- Breaking: the architect's ruling of 2026-12-31 (UTC) renames three provisional public names:
+  `sequence::SequenceError` is `sequence::Error`, `Error::bytes_served` is `served_length_bytes`,
+  and `TakenBytes::byte_count` and the `byte_count` parameter of `Pool::take` are `length_bytes`.
+
 ## 0.3.0-pre.5
 
 - `sequence::reseed` clears a latched `LFSR_LOCKUP` before its command and returns

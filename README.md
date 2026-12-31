@@ -59,7 +59,7 @@ gave up; the pool hands it back in an `Error` that also says how many bytes it s
 `sequence::bring_up`, `sequence::reseed` and `sequence::generate` run those steps over your
 `RegisterAccess`, each polling at most the bound you pass, and keep two rules as code: no command
 while one is in flight, and `RAND_RDY` acknowledged after the words. `generate` does not retry; it
-returns a `SequenceError` that says why, and you reseed and call it again, bounded.
+returns a `sequence::Error` that says why, and you reseed and call it again, bounded.
 
 The register offsets live in the `registers` module; the command values and the `STAT` and `ISTAT`
 bits sit at the crate root.
@@ -101,11 +101,11 @@ One covers the generation sequence, over every value every register read can ret
 Two more cover the pool, over every pool state and every request size of up to eight bytes:
 
 - `verification::take_serves_the_bytes_in_order_and_zeroes_them`: with a generator that answers,
-  `take` serves `min(byte_count, 8)` bytes, the pool's own first and the new block's after them, in
+  `take` serves `min(length_bytes, 8)` bytes, the pool's own first and the new block's after them, in
   order, and zeroes each byte it served.
 - `verification::a_refusing_generator_reports_the_count_and_never_pads`: with a generator that
   never answers, `take_into` succeeds when the pool covers the request and otherwise returns the
-  generator's error with `bytes_served` equal to what the pool held. The bytes of the slice past
+  generator's error with `served_length_bytes` equal to what the pool held. The bytes of the slice past
   that count keep whatever they held before the call, never padded with zeros.
 
 Each harness has a falsification record at

@@ -7,7 +7,7 @@
 //!
 //! - **No command while one is in flight.** Before it writes a command, each function polls
 //!   `STAT` until neither [`STATUS_GENERATING`] nor [`STATUS_RESEEDING`] is set, and gives up with
-//!   [`SequenceError::Busy`], writing nothing, if the poll bound runs out first. \[trm\] gives
+//!   [`Error::Busy`], writing nothing, if the poll bound runs out first. \[trm\] gives
 //!   those two bits as the generation and reseed in progress.
 //! - **`RAND_RDY` is acknowledged after the words.** [`generate`] reads the eight `RAND` words
 //!   first and only then writes [`INTERRUPT_STATUS_RANDOM_NUMBER_READY`] back, because the bit is
@@ -21,7 +21,7 @@
 //! volatile reads and writes of its mapped window, and wraps both in its own lock.
 //!
 //! ```
-//! use jh7110_entropy::sequence::{RegisterAccess, SequenceError, bring_up};
+//! use jh7110_entropy::sequence::{RegisterAccess, Error, bring_up};
 //!
 //! /// A window whose generation never finishes: every read of `STAT` says one is in flight.
 //! struct Stuck;
@@ -35,7 +35,7 @@
 //!     }
 //! }
 //!
-//! assert_eq!(bring_up(&mut Stuck, 100), Err(SequenceError::Busy));
+//! assert_eq!(bring_up(&mut Stuck, 100), Err(Error::Busy));
 //! ```
 
 use crate::{
@@ -64,7 +64,7 @@ pub trait RegisterAccess {
 /// timed-out command is still in flight, and the next call waits for it before writing its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum SequenceError {
+pub enum Error {
     /// A command already in flight did not finish within the poll bound, so no command was
     /// written.
     Busy,
@@ -80,7 +80,7 @@ pub enum SequenceError {
     WrongOutputWidth,
 }
 
-impl core::fmt::Display for SequenceError {
+impl core::fmt::Display for Error {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.write_str(match self {
             Self::Busy => "a command already in flight did not finish within the poll bound",
@@ -93,18 +93,18 @@ impl core::fmt::Display for SequenceError {
     }
 }
 
-impl core::error::Error for SequenceError {}
+impl core::error::Error for Error {}
 
 /// Poll `STAT` until no command is in flight: neither `RAND_GENERATING` nor `RAND_RESEEDING` is
 /// set (\[trm\]).
-fn wait_until_idle(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), SequenceError> {
+fn wait_until_idle(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), Error> {
     for _ in 0..poll_bound {
         let status = device.read(registers::STATUS_REGISTER);
         if status & STATUS_GENERATING == 0 && status & STATUS_RESEEDING == 0 {
             return Ok(());
         }
     }
-    Err(SequenceError::Busy)
+    Err(Error::Busy)
 }
 
 /// Bring the block up for polling: wait until no command is in flight, write
@@ -119,10 +119,10 @@ fn wait_until_idle(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<
 ///
 /// # Errors
 ///
-/// [`SequenceError::Busy`] if a command in flight outlasts `poll_bound` polls,
-/// [`SequenceError::ReseedTimedOut`] if the reseed does, and [`SequenceError::Lockup`] if the
+/// [`Error::Busy`] if a command in flight outlasts `poll_bound` polls,
+/// [`Error::ReseedTimedOut`] if the reseed does, and [`Error::Lockup`] if the
 /// reseed finishes with the lockup bit set.
-pub fn bring_up(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), SequenceError> {
+pub fn bring_up(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), Error> {
     wait_until_idle(device, poll_bound)?;
     device.write(registers::MODE_REGISTER, MODE_256_BIT_OUTPUT);
     device.write(
@@ -142,10 +142,10 @@ pub fn bring_up(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(),
 ///
 /// # Errors
 ///
-/// [`SequenceError::Busy`] if a command in flight outlasts `poll_bound` polls, writing nothing;
-/// [`SequenceError::ReseedTimedOut`] if the reseed does; and [`SequenceError::Lockup`] if the
+/// [`Error::Busy`] if a command in flight outlasts `poll_bound` polls, writing nothing;
+/// [`Error::ReseedTimedOut`] if the reseed does; and [`Error::Lockup`] if the
 /// reseed finishes with the lockup bit set.
-pub fn reseed(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), SequenceError> {
+pub fn reseed(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), Error> {
     wait_until_idle(device, poll_bound)?;
     device.write(
         registers::INTERRUPT_STATUS_REGISTER,
@@ -165,12 +165,12 @@ pub fn reseed(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<(), S
                 INTERRUPT_STATUS_SEED_DONE,
             );
             if interrupt_status & INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP != 0 {
-                return Err(SequenceError::Lockup);
+                return Err(Error::Lockup);
             }
             return Ok(());
         }
     }
-    Err(SequenceError::ReseedTimedOut)
+    Err(Error::ReseedTimedOut)
 }
 
 /// The eight `RAND` offsets, word 0 first.
@@ -194,18 +194,15 @@ const RANDOM_NUMBER_REGISTERS: [u32; 8] = [
 /// write-1-to-clear (\[netbsd\]'s interrupt handler writes back every bit it saw). The caller
 /// reseeds next, and [`reseed`] reports a lockup that comes back.
 ///
-/// A caller that retries reseeds after [`SequenceError::Lockup`] or [`SequenceError::Unseeded`],
+/// A caller that retries reseeds after [`Error::Lockup`] or [`Error::Unseeded`],
 /// and bounds the retries; `examples/polling_driver.rs` does.
 ///
 /// # Errors
 ///
-/// [`SequenceError::Busy`] if a command in flight outlasts `poll_bound` polls, writing nothing;
-/// [`SequenceError::GenerationTimedOut`] if the generation does; and `Lockup`, `Unseeded` or
+/// [`Error::Busy`] if a command in flight outlasts `poll_bound` polls, writing nothing;
+/// [`Error::GenerationTimedOut`] if the generation does; and `Lockup`, `Unseeded` or
 /// `WrongOutputWidth` for the [`GenerationOutcome`] of the same name.
-pub fn generate(
-    device: &mut impl RegisterAccess,
-    poll_bound: u32,
-) -> Result<[u8; 32], SequenceError> {
+pub fn generate(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<[u8; 32], Error> {
     wait_until_idle(device, poll_bound)?;
     device.write(
         registers::INTERRUPT_STATUS_REGISTER,
@@ -234,13 +231,13 @@ pub fn generate(
                     registers::INTERRUPT_STATUS_REGISTER,
                     INTERRUPT_STATUS_LINEAR_FEEDBACK_SHIFT_REGISTER_LOCKUP,
                 );
-                return Err(SequenceError::Lockup);
+                return Err(Error::Lockup);
             }
-            GenerationOutcome::Unseeded => return Err(SequenceError::Unseeded),
-            GenerationOutcome::WrongOutputWidth => return Err(SequenceError::WrongOutputWidth),
+            GenerationOutcome::Unseeded => return Err(Error::Unseeded),
+            GenerationOutcome::WrongOutputWidth => return Err(Error::WrongOutputWidth),
         }
     }
-    Err(SequenceError::GenerationTimedOut)
+    Err(Error::GenerationTimedOut)
 }
 
 #[cfg(test)]

@@ -250,9 +250,9 @@ fn a_command_in_flight_past_the_bound_is_busy_and_nothing_is_written() {
     for command in [CONTROL_COMMAND_GENERATE, CONTROL_COMMAND_RESEED] {
         let mut device = Simulated::ready();
         device.start_in_flight(command, 3 * BOUND + 1);
-        assert_eq!(generate(&mut device, BOUND), Err(SequenceError::Busy));
-        assert_eq!(reseed(&mut device, BOUND), Err(SequenceError::Busy));
-        assert_eq!(bring_up(&mut device, BOUND), Err(SequenceError::Busy));
+        assert_eq!(generate(&mut device, BOUND), Err(Error::Busy));
+        assert_eq!(reseed(&mut device, BOUND), Err(Error::Busy));
+        assert_eq!(bring_up(&mut device, BOUND), Err(Error::Busy));
         assert!(
             device
                 .log
@@ -261,7 +261,7 @@ fn a_command_in_flight_past_the_bound_is_busy_and_nothing_is_written() {
         );
     }
     let mut device = Simulated::ready();
-    assert_eq!(generate(&mut device, 0), Err(SequenceError::Busy));
+    assert_eq!(generate(&mut device, 0), Err(Error::Busy));
     assert!(device.log.is_empty());
 }
 
@@ -272,35 +272,23 @@ fn the_poll_bound_counts_the_polls_of_the_command() {
     assert!(generate(&mut device, BOUND).is_ok());
     let mut device = Simulated::ready();
     device.command_polls = BOUND + 1;
-    assert_eq!(
-        generate(&mut device, BOUND),
-        Err(SequenceError::GenerationTimedOut)
-    );
+    assert_eq!(generate(&mut device, BOUND), Err(Error::GenerationTimedOut));
     let mut device = Simulated::ready();
     device.command_polls = BOUND;
     assert_eq!(reseed(&mut device, BOUND), Ok(()));
     let mut device = Simulated::ready();
     device.command_polls = BOUND + 1;
-    assert_eq!(
-        reseed(&mut device, BOUND),
-        Err(SequenceError::ReseedTimedOut)
-    );
+    assert_eq!(reseed(&mut device, BOUND), Err(Error::ReseedTimedOut));
     let mut device = Simulated::new();
     device.command_polls = BOUND + 1;
-    assert_eq!(
-        bring_up(&mut device, BOUND),
-        Err(SequenceError::ReseedTimedOut)
-    );
+    assert_eq!(bring_up(&mut device, BOUND), Err(Error::ReseedTimedOut));
 }
 
 #[test]
 fn a_timed_out_generation_is_waited_for_before_the_next_command() {
     let mut device = Simulated::ready();
     device.command_polls = BOUND + 3;
-    assert_eq!(
-        generate(&mut device, BOUND),
-        Err(SequenceError::GenerationTimedOut)
-    );
+    assert_eq!(generate(&mut device, BOUND), Err(Error::GenerationTimedOut));
     device.command_polls = 2;
     assert!(generate(&mut device, BOUND).is_ok());
     assert!(!device.command_while_busy);
@@ -310,7 +298,7 @@ fn a_timed_out_generation_is_waited_for_before_the_next_command() {
 fn a_lockup_is_acknowledged_and_a_reseed_clears_it() {
     let mut device = Simulated::ready();
     device.next_ending = Ending::Lockup;
-    assert_eq!(generate(&mut device, BOUND), Err(SequenceError::Lockup));
+    assert_eq!(generate(&mut device, BOUND), Err(Error::Lockup));
     assert_eq!(
         device.word(registers::INTERRUPT_STATUS_REGISTER) & LOCKUP,
         0
@@ -323,12 +311,12 @@ fn a_lockup_is_acknowledged_and_a_reseed_clears_it() {
 fn a_reseed_that_finishes_locked_up_is_an_error_and_stays_latched() {
     let mut device = Simulated::ready();
     device.reseed_locks_up = true;
-    assert_eq!(reseed(&mut device, BOUND), Err(SequenceError::Lockup));
+    assert_eq!(reseed(&mut device, BOUND), Err(Error::Lockup));
     assert_ne!(
         device.word(registers::INTERRUPT_STATUS_REGISTER) & LOCKUP,
         0
     );
-    assert_eq!(generate(&mut device, BOUND), Err(SequenceError::Lockup));
+    assert_eq!(generate(&mut device, BOUND), Err(Error::Lockup));
 }
 
 #[test]
@@ -342,13 +330,10 @@ fn a_lockup_latched_before_a_reseed_is_not_reported_by_it() {
 fn an_unseeded_or_narrow_core_is_refused_without_reading_the_words() {
     let mut device = Simulated::ready();
     device.set_word(registers::STATUS_REGISTER, STATUS_256_BIT_OUTPUT);
-    assert_eq!(generate(&mut device, BOUND), Err(SequenceError::Unseeded));
+    assert_eq!(generate(&mut device, BOUND), Err(Error::Unseeded));
     let mut device = Simulated::ready();
     device.write(registers::MODE_REGISTER, 0);
-    assert_eq!(
-        generate(&mut device, BOUND),
-        Err(SequenceError::WrongOutputWidth)
-    );
+    assert_eq!(generate(&mut device, BOUND), Err(Error::WrongOutputWidth));
     for offset in RANDOM_NUMBER_REGISTERS {
         assert!(!device.log.contains(&Access::Read(offset)));
     }
@@ -376,12 +361,12 @@ fn a_latched_bit_from_before_is_cleared_before_the_command() {
 #[test]
 fn each_error_has_its_own_lower_case_message() {
     let errors = [
-        SequenceError::Busy,
-        SequenceError::ReseedTimedOut,
-        SequenceError::GenerationTimedOut,
-        SequenceError::Lockup,
-        SequenceError::Unseeded,
-        SequenceError::WrongOutputWidth,
+        Error::Busy,
+        Error::ReseedTimedOut,
+        Error::GenerationTimedOut,
+        Error::Lockup,
+        Error::Unseeded,
+        Error::WrongOutputWidth,
     ];
     let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
     for (i, message) in messages.iter().enumerate() {
@@ -392,6 +377,6 @@ fn each_error_has_its_own_lower_case_message() {
         messages[0],
         "a command already in flight did not finish within the poll bound"
     );
-    let error: &dyn core::error::Error = &SequenceError::Lockup;
+    let error: &dyn core::error::Error = &Error::Lockup;
     assert!(error.source().is_none());
 }
