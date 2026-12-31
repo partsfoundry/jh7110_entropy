@@ -1,14 +1,14 @@
 Falsifies `jh7110_entropy::verification::a_refusing_generator_reports_the_count_and_never_pads`.
 
 The defect: `Pool::take_into`, which `Pool::take` calls, reports the count it was asked for when
-the generator stops answering, so a caller that trusts `bytes_served` reads the bytes it could not
+the generator stops answering, so a caller that trusts `served_length_bytes` reads the bytes it could not
 gather, whatever the slice held before, as served. A client that asked for eight bytes of a pool
 holding two then treats six stale bytes as entropy.
 
-Expected to fail: the harness's `assert_eq!(answer, Err(Error { bytes_served: remaining, source: () }), "the error does not carry what the pool could serve")`,
+Expected to fail: the harness's `assert_eq!(answer, Err(Error { served_length_bytes: remaining, source: () }), "the error does not carry what the pool could serve")`,
 for any request larger than what the pool holds.
 
-Region: 1 src/lib.rs Pool sha256:f9deb0ff500beb1b403d79ab084c27b281e75d5a6aeaa3fbe61ff085f3db038c
+Region: 1 src/lib.rs Pool sha256:ffc43bff517478a6d394d16dd5a34cb81b10627411f1931f253cdd165dac5fee
 
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
@@ -16,7 +16,7 @@ diff --git a/src/lib.rs b/src/lib.rs
 @@ -870,5 +870,5 @@
              if self.cursor == self.filled {
                  self.refill(generate).map_err(|error| Error {
--                    bytes_served: served,
-+                    bytes_served: out.len(),
+-                    served_length_bytes: served,
++                    served_length_bytes: out.len(),
                      source: error.source,
                  })?;

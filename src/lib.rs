@@ -655,13 +655,13 @@ pub const WORD_BYTES: usize = 8;
 /// What one [`Pool::take`] served: how many bytes, and the bytes themselves as one little-endian
 /// word, the first byte served in the low byte.
 ///
-/// The bytes of `word` above `byte_count` are zero, so a count below eight never reads as more
+/// The bytes of `word` above `length_bytes` are zero, so a count below eight never reads as more
 /// bytes than it carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub struct TakenBytes {
     /// How many bytes were served: the count asked for, clamped to [`WORD_BYTES`].
-    pub byte_count: usize,
+    pub length_bytes: usize,
     /// The bytes served, little-endian, the first one in the low byte.
     pub word: u64,
 }
@@ -670,7 +670,7 @@ pub struct TakenBytes {
 /// return in place of the bytes asked for.
 ///
 /// `source` is the generator's own error, which says why: a lockup it could not clear, an unseeded
-/// core, the caller's own timeout. `bytes_served` says how far the request got first. For
+/// core, the caller's own timeout. `served_length_bytes` says how far the request got first. For
 /// `take_into` that many bytes at the front of the slice are random and the rest are as they were;
 /// for `refill` and `take` it is what was drained from the pool before the generator refused.
 ///
@@ -680,14 +680,14 @@ pub struct TakenBytes {
 /// let mut pool = Pool::new();
 /// let mut out = [0u8; 4];
 /// let error: Error<&str> = pool.take_into(&mut out, &mut || Err("the core locked up")).unwrap_err();
-/// assert_eq!(error.bytes_served, 0);
+/// assert_eq!(error.served_length_bytes, 0);
 /// assert_eq!(error.source, "the core locked up");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Error<E> {
     /// How many bytes the request served before the generator refused.
-    pub bytes_served: usize,
+    pub served_length_bytes: usize,
     /// The generator's error.
     pub source: E,
 }
@@ -697,7 +697,7 @@ impl<E> core::fmt::Display for Error<E> {
         write!(
             formatter,
             "the generator refused after {} bytes were served",
-            self.bytes_served
+            self.served_length_bytes
         )
     }
 }
@@ -733,14 +733,14 @@ impl<E: core::error::Error + 'static> core::error::Error for Error<E> {
 /// // A device that answers with 32 bytes of 0xAB, forever.
 /// let mut generate = || Ok::<_, &str>([0xab; 32]);
 /// let mut pool = Pool::new();
-/// assert_eq!(pool.take(4, &mut generate), Ok(TakenBytes { byte_count: 4, word: 0xabab_abab }));
+/// assert_eq!(pool.take(4, &mut generate), Ok(TakenBytes { length_bytes: 4, word: 0xabab_abab }));
 /// assert_eq!(pool.remaining_bytes(), 28);
 ///
 /// // A device that never answers: the caller is told why, rather than spun on.
 /// let mut dry = || Err("no answer within the poll bound");
 /// let mut pool = Pool::new();
 /// let error = pool.take(4, &mut dry).unwrap_err();
-/// assert_eq!((error.bytes_served, error.source), (0, "no answer within the poll bound"));
+/// assert_eq!((error.served_length_bytes, error.source), (0, "no answer within the poll bound"));
 /// # let _ = done.send(());
 /// # });
 /// # finished
@@ -801,7 +801,7 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// [`Error`], with `bytes_served` 0, when the generator refuses; the pool is then unchanged.
+    /// [`Error`], with `served_length_bytes` 0, when the generator refuses; the pool is then unchanged.
     /// The caller reports it rather than retries forever.
     ///
     /// ```
@@ -820,7 +820,7 @@ impl Pool {
         generate: &mut impl FnMut() -> Result<[u8; 32], E>,
     ) -> Result<(), Error<E>> {
         let bytes = generate().map_err(|source| Error {
-            bytes_served: 0,
+            served_length_bytes: 0,
             source,
         })?;
         self.zero_buffer();
@@ -838,7 +838,7 @@ impl Pool {
     ///
     /// # Errors
     ///
-    /// [`Error`] when the generator refuses mid-gather. Its `bytes_served` bytes at the front of
+    /// [`Error`] when the generator refuses mid-gather. Its `served_length_bytes` bytes at the front of
     /// `out` are written, and the bytes past them are left as they were, never padded with zeros.
     ///
     /// ```
@@ -869,7 +869,7 @@ impl Pool {
         while served < out.len() {
             if self.cursor == self.filled {
                 self.refill(generate).map_err(|error| Error {
-                    bytes_served: served,
+                    served_length_bytes: served,
                     source: error.source,
                 })?;
             }
@@ -883,27 +883,27 @@ impl Pool {
         Ok(())
     }
 
-    /// Take `byte_count` bytes, as a [`TakenBytes`]: [`take_into`](Pool::take_into) into an
+    /// Take `length_bytes` bytes, as a [`TakenBytes`]: [`take_into`](Pool::take_into) into an
     /// eight-byte array, read back as one little-endian word. It gathers across a refill boundary,
     /// as `take_into` does.
     ///
-    /// **`byte_count` is clamped to [`WORD_BYTES`]**, because the answer is one 64-bit word and
+    /// **`length_bytes` is clamped to [`WORD_BYTES`]**, because the answer is one 64-bit word and
     /// there is nowhere to put a ninth byte.
     ///
     /// # Errors
     ///
-    /// [`Error`] when the generator refuses mid-gather. The `bytes_served` bytes it drained from the
+    /// [`Error`] when the generator refuses mid-gather. The `served_length_bytes` bytes it drained from the
     /// pool are not returned: no caller gets a word with fewer bytes than it asked for.
     pub fn take<E>(
         &mut self,
-        byte_count: usize,
+        length_bytes: usize,
         generate: &mut impl FnMut() -> Result<[u8; 32], E>,
     ) -> Result<TakenBytes, Error<E>> {
         let mut bytes = [0u8; WORD_BYTES];
-        let wanted = byte_count.min(WORD_BYTES);
+        let wanted = length_bytes.min(WORD_BYTES);
         self.take_into(&mut bytes[..wanted], generate)?;
         Ok(TakenBytes {
-            byte_count: wanted,
+            length_bytes: wanted,
             word: u64::from_le_bytes(bytes),
         })
     }
@@ -1186,7 +1186,7 @@ mod tests {
             // 40 draws of 8 bytes is 320 bytes, ten generations, so the seam is crossed nine times.
             for _ in 0..40 {
                 let taken = pool.take(8, &mut generate).unwrap();
-                assert_eq!(taken.byte_count, 8);
+                assert_eq!(taken.length_bytes, 8);
                 for b in taken.word.to_le_bytes() {
                     seen[b as usize] += 1;
                 }
@@ -1214,10 +1214,10 @@ mod tests {
             // Five-byte draws: the seventh starts at byte 30 of a 32-byte block, so it takes two
             // bytes from block 1 and three from block 2.
             for _ in 0..6 {
-                assert_eq!(pool.take(5, &mut generate).unwrap().byte_count, 5);
+                assert_eq!(pool.take(5, &mut generate).unwrap().length_bytes, 5);
             }
             let taken = pool.take(5, &mut generate).unwrap();
-            assert_eq!(taken.byte_count, 5);
+            assert_eq!(taken.length_bytes, 5);
             assert_eq!(taken.word.to_le_bytes()[..5], [1, 1, 2, 2, 2]);
         });
     }
@@ -1238,15 +1238,15 @@ mod tests {
                 }
             };
             let mut pool = Pool::new();
-            assert_eq!(pool.take(8, &mut generate).unwrap().byte_count, 8);
+            assert_eq!(pool.take(8, &mut generate).unwrap().length_bytes, 8);
             // Drain the one block this generator will ever give: 32 bytes, so three more eights.
             for _ in 0..3 {
-                assert_eq!(pool.take(8, &mut generate).unwrap().byte_count, 8);
+                assert_eq!(pool.take(8, &mut generate).unwrap().length_bytes, 8);
             }
             assert_eq!(
                 pool.take(8, &mut generate),
                 Err(Error {
-                    bytes_served: 0,
+                    served_length_bytes: 0,
                     source: "dry"
                 })
             );
@@ -1263,7 +1263,7 @@ mod tests {
             assert_eq!(
                 pool.take(8, &mut generate),
                 Ok(TakenBytes {
-                    byte_count: 8,
+                    length_bytes: 8,
                     word: 0xa5a5_a5a5_a5a5_a5a5
                 })
             );
@@ -1293,7 +1293,7 @@ mod tests {
         assert_eq!(
             pool.refill(&mut || Err("dry")),
             Err(Error {
-                bytes_served: 0,
+                served_length_bytes: 0,
                 source: "dry"
             })
         );
@@ -1322,7 +1322,7 @@ mod tests {
             assert_eq!(
                 pool.take(64, &mut generate),
                 Ok(TakenBytes {
-                    byte_count: 8,
+                    length_bytes: 8,
                     word: 0x1111_1111_1111_1111
                 })
             );
@@ -1569,14 +1569,14 @@ mod tests {
         assert_eq!(
             take_within_a_deadline(4, || Ok([0xab; 32])),
             Ok(TakenBytes {
-                byte_count: 4,
+                length_bytes: 4,
                 word: 0xabab_abab
             })
         );
         assert_eq!(
             take_within_a_deadline(8, || Err("dry")),
             Err(Error {
-                bytes_served: 0,
+                served_length_bytes: 0,
                 source: "dry"
             })
         );
@@ -1592,7 +1592,7 @@ mod tests {
                     Err("dry")
                 }
             })
-            .map(|taken| taken.byte_count),
+            .map(|taken| taken.length_bytes),
             Ok(8)
         );
     }
@@ -1627,7 +1627,7 @@ mod tests {
         assert_eq!(
             count,
             Err(Error {
-                bytes_served: 0,
+                served_length_bytes: 0,
                 source: "dry"
             })
         );
@@ -1679,7 +1679,7 @@ mod tests {
         assert_eq!(
             count,
             Err(Error {
-                bytes_served: 32,
+                served_length_bytes: 32,
                 source: "dry"
             })
         );
@@ -1702,7 +1702,7 @@ mod tests {
         impl core::error::Error for Lockup {}
 
         let error = Error {
-            bytes_served: 5,
+            served_length_bytes: 5,
             source: Lockup,
         };
         assert_eq!(
@@ -1715,10 +1715,10 @@ mod tests {
 
     /// A fresh [`Pool`] per call, because the point is the call and not the history.
     fn take_within_a_deadline(
-        byte_count: usize,
+        length_bytes: usize,
         mut generate: impl FnMut() -> Result<[u8; 32], &'static str> + Send + 'static,
     ) -> Result<TakenBytes, Error<&'static str>> {
-        within_a_deadline(move || Pool::new().take(byte_count, &mut generate))
+        within_a_deadline(move || Pool::new().take(length_bytes, &mut generate))
     }
 
     /// The deadline itself: run `body` on a worker and fail if it has not finished in five

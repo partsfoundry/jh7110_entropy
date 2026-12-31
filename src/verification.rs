@@ -181,8 +181,8 @@ fn any_pool() -> Pool {
 
 /// Falsification: replayable `falsifications/verification.take_serves_the_bytes_in_order_and_zeroes_them.patch`
 /// **`take` serves exactly what was asked, in order, across a refill seam, and zeroes what it
-/// served.** For any pool state, any `byte_count` and a generator that answers with any block:
-/// the count is `min(byte_count, 8)`, the word holds the pool's unserved bytes followed by the
+/// served.** For any pool state, any `length_bytes` and a generator that answers with any block:
+/// the count is `min(length_bytes, 8)`, the word holds the pool's unserved bytes followed by the
 /// block's first bytes, little-endian, nothing above the count is set, and every byte served is
 /// zero in the buffer afterwards. Kani also checks that no step panics or overflows.
 #[kani::proof]
@@ -198,13 +198,13 @@ fn take_serves_the_bytes_in_order_and_zeroes_them() {
         calls += 1;
         Ok::<_, ()>(block)
     };
-    let byte_count: usize = kani::any();
+    let length_bytes: usize = kani::any();
     let taken = pool
-        .take(byte_count, &mut generate)
+        .take(length_bytes, &mut generate)
         .expect("a generator that answers was refused");
-    let wanted = byte_count.min(WORD_BYTES);
+    let wanted = length_bytes.min(WORD_BYTES);
     assert_eq!(
-        taken.byte_count, wanted,
+        taken.length_bytes, wanted,
         "a count other than the one asked for, clamped"
     );
     assert!(
@@ -249,7 +249,7 @@ fn take_serves_the_bytes_in_order_and_zeroes_them() {
 /// **A generator that refuses gets its error back with the true count, and the slice is never
 /// padded.** For any pool state, any request of up to eight bytes and a slice holding any bytes
 /// before the call, with a generator that never answers: a request the pool covers succeeds, a
-/// larger one returns the generator's error with `bytes_served` equal to what the pool held, the
+/// larger one returns the generator's error with `served_length_bytes` equal to what the pool held, the
 /// served bytes are the pool's in order, and every byte of the slice past them keeps its old
 /// value. Four bytes asked of a pool holding two come back as an error saying two, never as four
 /// with two zeros.
@@ -272,7 +272,7 @@ fn a_refusing_generator_reports_the_count_and_never_pads() {
         assert_eq!(
             answer,
             Err(Error {
-                bytes_served: remaining,
+                served_length_bytes: remaining,
                 source: ()
             }),
             "the error does not carry what the pool could serve"

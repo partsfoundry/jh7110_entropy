@@ -3,6 +3,14 @@
 One section per release, newest first: what changed and why, so a reader of the diff has the
 sentence beside it.
 
+## Unreleased
+
+- Breaking: three public names change before the first release (2026-12-31 UTC).
+  `sequence::SequenceError` is `sequence::Error`, because it is the module's only error type.
+  `Error::bytes_served` is `served_length_bytes`, and `TakenBytes::byte_count` and the
+  `byte_count` parameter of `Pool::take` are `length_bytes`, so each name says that it holds a
+  length in bytes and not the bytes themselves.
+
 ## 0.3.0-pre.5
 
 - `sequence::reseed` clears a latched `LFSR_LOCKUP` before its command and returns

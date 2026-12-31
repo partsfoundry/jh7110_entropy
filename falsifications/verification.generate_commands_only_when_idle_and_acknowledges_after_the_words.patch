@@ -7,14 +7,17 @@ generation is still running.
 Expected to fail: the harness's `assert!(!device.command_while_busy, ..)`: the command is written
 before any read of `STAT`.
 
-Region: 1 src/sequence.rs - sha256:82eae4d053f8f370e8c2657e0eaf77faf9aee5a09ee6cc0f26f6c00a185b36e7
+Region: 1 src/sequence.rs - sha256:f8e3f8390f5fd6e24d88449d72eee2dfae7487315f8a5c0f29ca4c599af81a89
 
 diff --git a/src/sequence.rs b/src/sequence.rs
+index d667676..75d3004 100644
 --- a/src/sequence.rs
 +++ b/src/sequence.rs
-@@ -196,5 +196,4 @@
-     poll_bound: u32,
- ) -> Result<[u8; 32], SequenceError> {
+@@ -203,7 +203,6 @@
+ /// [`Error::GenerationTimedOut`] if the generation does; and `Lockup`, `Unseeded` or
+ /// `WrongOutputWidth` for the [`GenerationOutcome`] of the same name.
+ pub fn generate(device: &mut impl RegisterAccess, poll_bound: u32) -> Result<[u8; 32], Error> {
 -    wait_until_idle(device, poll_bound)?;
      device.write(
          registers::INTERRUPT_STATUS_REGISTER,
+         INTERRUPT_STATUS_RANDOM_NUMBER_READY,
