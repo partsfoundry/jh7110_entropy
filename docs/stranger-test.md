@@ -35,7 +35,7 @@ Last run: 2026-12-01
 
 Result of that run: the stranger reached a passing build, 41 unit tests and 10 doctests, the
 example, the three bare-metal builds and all nine Kani proofs, and one falsification patch turned
-its harness red. It installed nothing, so the run did not test the install path. Its findings
-against the README are fixed in the same change. The full record is in
+its harness red. It installed nothing, so the run did not test the install path. The same change fixes its findings
+against the README. The full record is in
 [the run appendix](stranger-test-run-2026-12-01.md); the first run's is
 [stranger-test-run-2026-10-31.md](stranger-test-run-2026-10-31.md).
